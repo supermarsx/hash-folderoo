@@ -823,4 +823,55 @@ mod tests {
         let plan = generate_copy_plan(&report, Some(Path::new("/src")), Some(Path::new("/dst")));
         assert_eq!(plan.ops.len(), 1);
     }
+
+    #[test]
+    fn plan_generation_sets_pending_status() {
+        let mut r = ComparisonReport::new();
+        r.changed.push((
+            crate::io::MapEntry {
+                path: "/src/a".into(),
+                hash: "h1".into(),
+                size: 1,
+                mtime: None,
+            },
+            crate::io::MapEntry {
+                path: "/dst/a".into(),
+                hash: "h2".into(),
+                size: 1,
+                mtime: None,
+            },
+        ));
+        r.missing.push(crate::io::MapEntry {
+            path: "/src/b".into(),
+            hash: "h3".into(),
+            size: 2,
+            mtime: None,
+        });
+        r.moved.push((
+            crate::io::MapEntry {
+                path: "/src/c".into(),
+                hash: "h4".into(),
+                size: 3,
+                mtime: None,
+            },
+            crate::io::MapEntry {
+                path: "/dst/moved_c".into(),
+                hash: "h4".into(),
+                size: 3,
+                mtime: None,
+            },
+        ));
+
+        let plan = generate_copy_plan(&r, Some(Path::new("/src")), Some(Path::new("/dst")));
+        assert_eq!(plan.ops.len(), 3);
+
+        for op in &plan.ops {
+            assert_eq!(
+                op.status,
+                Some(CopyStatus::Pending),
+                "newly generated ops should have Pending status"
+            );
+            assert!(!op.done, "newly generated ops should not be done");
+        }
+    }
 }

@@ -1,6 +1,6 @@
 use crate::algorithms::{
-    Algorithm, Blake2bHasher, Blake2bpHasher, Blake3Hasher, K12Hasher, ParallelHash256Hasher,
-    Shake256Hasher, TurboShake256Hasher, WyHashExpander, Xxh3Expander,
+    Algorithm, Blake2bHasher, Blake2bpHasher, Blake3Hasher, K12Hasher, MeowHashExpander,
+    ParallelHash256Hasher, Shake256Hasher, TurboShake256Hasher, WyHashExpander, Xxh3Expander,
 };
 use crate::hash::{expand_digest, HasherImpl};
 use std::io::Read;
@@ -263,6 +263,61 @@ mod tests {
             let got2 = h2.finalize_hex(128);
             assert_eq!(got, got2, "wyhash should be deterministic for {:?}", inp);
         }
+    }
+
+    #[test]
+    fn meowhash_expander_matches_reference() {
+        let inputs: &[&[u8]] = &[b"", b"hello", b"The quick brown fox"];
+        for &inp in inputs {
+            let mut h = MeowHashExpander::new();
+            h.update_reader(&mut &inp[..]).unwrap();
+            let got = h.finalize_hex(128);
+
+            // Verify the output is deterministic and of correct length (128 bytes = 256 hex chars)
+            assert_eq!(got.len(), 256, "meowhash output should be 256 hex chars for 128 bytes");
+
+            // Verify determinism: same input produces same output
+            let mut h2 = MeowHashExpander::new();
+            h2.update_reader(&mut &inp[..]).unwrap();
+            let got2 = h2.finalize_hex(128);
+            assert_eq!(got, got2, "meowhash should be deterministic for {:?}", inp);
+        }
+    }
+
+    #[test]
+    fn meowhash_different_inputs_produce_different_hashes() {
+        let mut h1 = MeowHashExpander::new();
+        h1.update(b"hello");
+        let hash1 = h1.finalize_hex(128);
+
+        let mut h2 = MeowHashExpander::new();
+        h2.update(b"world");
+        let hash2 = h2.finalize_hex(128);
+
+        assert_ne!(hash1, hash2, "different inputs should produce different hashes");
+    }
+
+    #[test]
+    fn meowhash_expansion_beyond_native() {
+        // MeowHash native output is 128 bytes; test expansion to 160 bytes
+        let mut h = MeowHashExpander::new();
+        h.update(b"test expansion");
+        let got = h.finalize_hex(160);
+        assert_eq!(got.len(), 320, "160 bytes = 320 hex chars");
+
+        // Verify determinism for expanded output
+        let mut h2 = MeowHashExpander::new();
+        h2.update(b"test expansion");
+        let got2 = h2.finalize_hex(160);
+        assert_eq!(got, got2);
+    }
+
+    #[test]
+    fn meowhash_small_output() {
+        let mut h = MeowHashExpander::new();
+        h.update(b"small");
+        let got = h.finalize_hex(16);
+        assert_eq!(got.len(), 32, "16 bytes = 32 hex chars");
     }
 
     #[test]

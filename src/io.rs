@@ -401,4 +401,30 @@ mod tests {
         let result = load_map_from_json(&p);
         assert!(result.is_err());
     }
+
+    #[test]
+    fn extract_root_from_json_with_root() {
+        let dir = tempdir().unwrap();
+        let p = dir.path().join("with_root.json");
+        let sample = r#"{"version":1,"root":"/data/files","entries":[]}"#;
+        std::fs::write(&p, sample).unwrap();
+        let root = extract_root_from_json(&p);
+        assert_eq!(root, Some("/data/files".to_string()));
+    }
+
+    #[test]
+    fn extract_root_from_json_without_root() {
+        let dir = tempdir().unwrap();
+        let p = dir.path().join("no_root.json");
+        let sample = r#"{"version":1,"entries":[]}"#;
+        std::fs::write(&p, sample).unwrap();
+        let root = extract_root_from_json(&p);
+        assert_eq!(root, None);
+    }
+
+    #[test]
+    fn extract_root_from_json_nonexistent_file() {
+        let root = extract_root_from_json(Path::new("/nonexistent/file.json"));
+        assert_eq!(root, None);
+    }
 }

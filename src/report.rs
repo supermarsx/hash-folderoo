@@ -36,7 +36,7 @@ pub fn render_json_to_html(input_json: &Path, out_html: &Path) -> Result<()> {
 pub fn generate_report(
     input: &str,
     format: &str,
-    include: &Vec<String>,
+    include: &[String],
     top_n: usize,
 ) -> Result<()> {
     let in_path = Path::new(input);
@@ -342,5 +342,132 @@ mod tests {
 
         let _ = fs::remove_file(in_path);
         let _ = fs::remove_file(out_path);
+    }
+
+    #[test]
+    fn generate_report_yaml_output() {
+        let tmp = env::temp_dir();
+        let ts = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_secs();
+        let in_path = tmp.join(format!("yaml-report-{}.json", ts));
+
+        let sample = r#"{"version":"1","entries":[{"path":"a.txt","hash":"abc"},{"path":"b.txt","hash":"def"}]}"#;
+        fs::write(&in_path, sample).expect("write sample json");
+
+        let result = generate_report(in_path.to_str().unwrap(), "yaml", &vec![], 0);
+        assert!(result.is_ok());
+
+        let _ = fs::remove_file(in_path);
+    }
+
+    #[test]
+    fn generate_report_csv_output() {
+        let tmp = env::temp_dir();
+        let ts = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_secs();
+        let in_path = tmp.join(format!("csv-report-{}.json", ts));
+
+        let sample = r#"{"version":"1","entries":[{"path":"a.txt","hash":"abc"},{"path":"b.txt","hash":"def"}]}"#;
+        fs::write(&in_path, sample).expect("write sample json");
+
+        let result = generate_report(in_path.to_str().unwrap(), "csv", &vec![], 0);
+        assert!(result.is_ok());
+
+        let _ = fs::remove_file(in_path);
+    }
+
+    #[test]
+    fn generate_report_unsupported_format_errors() {
+        let tmp = env::temp_dir();
+        let ts = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_secs();
+        let in_path = tmp.join(format!("unsupported-{}.json", ts));
+
+        fs::write(&in_path, r#"{"version":"1"}"#).expect("write sample json");
+
+        let result = generate_report(in_path.to_str().unwrap(), "xml", &vec![], 0);
+        assert!(result.is_err());
+
+        let _ = fs::remove_file(in_path);
+    }
+
+    #[test]
+    fn enrich_report_include_filter() {
+        let tmp = env::temp_dir();
+        let ts = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_secs();
+        let in_path = tmp.join(format!("filter-{}.json", ts));
+
+        let sample = r#"{"version":"1","entries":[{"path":"a.txt"}],"stats":{"count":1},"extra":"data"}"#;
+        fs::write(&in_path, sample).expect("write sample json");
+
+        let result = enrich_report(
+            &in_path,
+            &["entries".to_string()],
+            0,
+        )
+        .unwrap();
+
+        // Should keep version (always), total_files (always), and entries (included)
+        let obj = result.as_object().unwrap();
+        assert!(obj.contains_key("version"));
+        assert!(obj.contains_key("total_files"));
+        assert!(obj.contains_key("entries"));
+        // Should not keep stats or extra
+        assert!(!obj.contains_key("stats"));
+        assert!(!obj.contains_key("extra"));
+
+        let _ = fs::remove_file(in_path);
+    }
+
+    #[test]
+    fn enrich_report_top_n_truncates() {
+        let tmp = env::temp_dir();
+        let ts = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_secs();
+        let in_path = tmp.join(format!("topn-{}.json", ts));
+
+        let sample = r#"{"version":"1","entries":[{"path":"a.txt"},{"path":"b.txt"},{"path":"c.txt"}]}"#;
+        fs::write(&in_path, sample).expect("write sample json");
+
+        let result = enrich_report(&in_path, &[], 2).unwrap();
+
+        let entries = result.get("entries").unwrap().as_array().unwrap();
+        assert_eq!(entries.len(), 2, "top_n=2 should truncate to 2 entries");
+
+        let _ = fs::remove_file(in_path);
+    }
+
+    #[test]
+    fn enrich_report_no_filter_keeps_all() {
+        let tmp = env::temp_dir();
+        let ts = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_secs();
+        let in_path = tmp.join(format!("nofilter-{}.json", ts));
+
+        let sample = r#"{"version":"1","entries":[{"path":"a.txt"}],"stats":{"count":1}}"#;
+        fs::write(&in_path, sample).expect("write sample json");
+
+        let result = enrich_report(&in_path, &[], 0).unwrap();
+
+        let obj = result.as_object().unwrap();
+        assert!(obj.contains_key("version"));
+        assert!(obj.contains_key("entries"));
+        assert!(obj.contains_key("stats"));
+        assert!(obj.contains_key("total_files"));
+
+        let _ = fs::remove_file(in_path);
     }
 }
