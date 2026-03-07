@@ -16,8 +16,7 @@ impl MeowHashExpander {
     fn native_hash(data: &[u8]) -> Vec<u8> {
         let mut hasher = MeowHasher::new();
         hasher.update(data);
-        let result = hasher.finalize();
-        result.into_iter().collect()
+        hasher.finalize().to_vec()
     }
 
     fn expand_from_digest(native: &[u8], out_len: usize) -> Vec<u8> {
@@ -25,7 +24,9 @@ impl MeowHashExpander {
             return native[..out_len].to_vec();
         }
         // Deterministic expansion: hash(native || counter) for each chunk
-        let mut out = Vec::with_capacity(out_len);
+        // Native is 128 bytes; each expansion iteration adds another 128 bytes
+        let num_extra_chunks = (out_len - native.len() + native.len() - 1) / native.len();
+        let mut out = Vec::with_capacity(native.len() + num_extra_chunks * native.len());
         out.extend_from_slice(native);
         let mut counter = 0u64;
         while out.len() < out_len {

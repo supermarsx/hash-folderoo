@@ -874,4 +874,40 @@ mod tests {
             assert!(!op.done, "newly generated ops should not be done");
         }
     }
+
+    #[test]
+    fn resolve_with_root_existing_path() {
+        let dir = tempdir().unwrap();
+        let file = dir.path().join("exists.txt");
+        fs::write(&file, b"data").unwrap();
+
+        let result = resolve_with_root(&file, None);
+        assert_eq!(result, file);
+    }
+
+    #[test]
+    fn resolve_with_root_via_root() {
+        let dir = tempdir().unwrap();
+        let file = dir.path().join("file.txt");
+        fs::write(&file, b"data").unwrap();
+
+        // Use a relative path that doesn't exist, but root + relative does
+        let relative = Path::new("file.txt");
+        let result = resolve_with_root(relative, Some(dir.path()));
+        assert_eq!(result, file);
+    }
+
+    #[test]
+    fn resolve_with_root_not_found() {
+        let path = Path::new("nonexistent_file.txt");
+        let result = resolve_with_root(path, Some(Path::new("/tmp/also_nonexistent")));
+        assert_eq!(result, path.to_path_buf());
+    }
+
+    #[test]
+    fn resolve_with_root_none_root() {
+        let path = Path::new("nonexistent_file.txt");
+        let result = resolve_with_root(path, None);
+        assert_eq!(result, path.to_path_buf());
+    }
 }

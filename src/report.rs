@@ -77,6 +77,9 @@ pub fn generate_report(
     }
 }
 
+/// Keys that are always preserved in report output regardless of the include filter.
+const ALWAYS_KEEP_KEYS: &[&str] = &["version", "total_files", "algorithm"];
+
 /// Read the input JSON, enrich with `total_files`, and apply `include`/`top_n` filtering.
 fn enrich_report(
     in_path: &Path,
@@ -97,14 +100,14 @@ fn enrich_report(
         );
     }
 
-    // Apply include filter: keep only the specified top-level keys (plus always keep
-    // "version", "total_files", and "algorithm" for context).
+    // Apply include filter: keep only the specified top-level keys plus ALWAYS_KEEP_KEYS.
     if !include.is_empty() {
         if let Some(obj) = v.as_object_mut() {
-            let always_keep: &[&str] = &["version", "total_files", "algorithm"];
             let keys_to_keep: Vec<String> = obj
                 .keys()
-                .filter(|k| always_keep.contains(&k.as_str()) || include.iter().any(|i| i == *k))
+                .filter(|k| {
+                    ALWAYS_KEEP_KEYS.contains(&k.as_str()) || include.iter().any(|i| i == *k)
+                })
                 .cloned()
                 .collect();
             let all_keys: Vec<String> = obj.keys().cloned().collect();
@@ -127,13 +130,15 @@ fn enrich_report(
 }
 
 /// Write CSV output for the entries in the report.
+/// Headers are sorted alphabetically for deterministic output.
 fn write_csv_report(v: &serde_json::Value) -> Result<()> {
     let mut wtr = csv::Writer::from_writer(std::io::stdout());
 
     if let Some(entries) = v.get("entries").and_then(|e| e.as_array()) {
-        // Determine columns from first entry or use defaults
+        // Determine columns from first entry, sorted for deterministic order
         if let Some(first) = entries.first().and_then(|e| e.as_object()) {
-            let headers: Vec<&String> = first.keys().collect();
+            let mut headers: Vec<&String> = first.keys().collect();
+            headers.sort();
             wtr.write_record(&headers)?;
             for entry in entries {
                 if let Some(obj) = entry.as_object() {
@@ -150,9 +155,10 @@ fn write_csv_report(v: &serde_json::Value) -> Result<()> {
             }
         }
     } else {
-        // No entries array; output the top-level keys as a single row
+        // No entries array; output the top-level keys as a single row (sorted)
         if let Some(obj) = v.as_object() {
-            let headers: Vec<&String> = obj.keys().collect();
+            let mut headers: Vec<&String> = obj.keys().collect();
+            headers.sort();
             wtr.write_record(&headers)?;
             let row: Vec<String> = headers
                 .iter()
