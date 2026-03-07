@@ -551,21 +551,34 @@ fn main() -> anyhow::Result<()> {
                     .map_err(|e| anyhow::anyhow!(e))?;
                 let report = compare_mod::compare_maps(src_map, tgt_map);
 
-                // If the provided source/target are directories, pass them as roots to help construct dst paths
-                let source_root = args.source.as_ref().and_then(|p| {
-                    if p.exists() && p.is_dir() {
-                        Some(p.as_path())
-                    } else {
-                        None
-                    }
-                });
-                let target_root = args.target.as_ref().and_then(|p| {
-                    if p.exists() && p.is_dir() {
-                        Some(p.as_path())
-                    } else {
-                        None
-                    }
-                });
+                // If the provided source/target are directories, pass them as roots to help construct dst paths.
+                // Otherwise, try to extract the root from the JSON map metadata.
+                let source_root_buf: Option<PathBuf>;
+                let target_root_buf: Option<PathBuf>;
+
+                let src_path = args.source.as_ref().unwrap();
+                let tgt_path = args.target.as_ref().unwrap();
+
+                if src_path.exists() && src_path.is_dir() {
+                    source_root_buf = Some(src_path.to_path_buf());
+                } else if src_path.exists() && src_path.is_file() {
+                    source_root_buf = hash_folderoo::io::extract_root_from_json(src_path)
+                        .map(PathBuf::from);
+                } else {
+                    source_root_buf = None;
+                }
+
+                if tgt_path.exists() && tgt_path.is_dir() {
+                    target_root_buf = Some(tgt_path.to_path_buf());
+                } else if tgt_path.exists() && tgt_path.is_file() {
+                    target_root_buf = hash_folderoo::io::extract_root_from_json(tgt_path)
+                        .map(PathBuf::from);
+                } else {
+                    target_root_buf = None;
+                }
+
+                let source_root = source_root_buf.as_deref();
+                let target_root = target_root_buf.as_deref();
 
                 copy::generate_copy_plan(&report, source_root, target_root)
             };

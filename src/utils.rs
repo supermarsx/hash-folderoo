@@ -11,7 +11,7 @@ pub fn setup_logging() {
     env_logger::init();
 }
 
-/// Simple progress-bar helper (placeholder for later phases)
+/// Simple progress-bar helper.
 pub fn new_progress(len: u64) -> ProgressBar {
     ProgressBar::new(len)
 }

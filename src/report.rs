@@ -31,12 +31,13 @@ pub fn render_json_to_html(input_json: &Path, out_html: &Path) -> Result<()> {
 /// library-level export expected by the CLI: `generate_report(input, format, include, top_n)`.
 /// For `format == "html"` a sidecar HTML file is written next to the input JSON.
 /// For `format == "json"` we print an enriched JSON that includes a `total_files` key.
-/// For other formats we simply print the JSON (placeholder simple behavior).
+/// For `format == "yaml"` we print the enriched data as YAML.
+/// For `format == "csv"` we print entries as CSV rows (path, hash, size, mtime).
 pub fn generate_report(
     input: &str,
     format: &str,
-    _include: &Vec<String>,
-    _top_n: usize,
+    include: &Vec<String>,
+    top_n: usize,
 ) -> Result<()> {
     let in_path = Path::new(input);
     if !in_path.exists() {
@@ -51,31 +52,121 @@ pub fn generate_report(
             Ok(())
         }
         "json" => {
-            // Read and parse the input JSON, enrich with total_files if entries present
-            let s = fs::read_to_string(in_path)?;
-            let mut v: serde_json::Value = serde_json::from_str(&s)?;
-            let total = v
-                .get("entries")
-                .and_then(|e| e.as_array())
-                .map(|a| a.len())
-                .unwrap_or(0);
-            if let Some(obj) = v.as_object_mut() {
-                obj.insert(
-                    "total_files".to_string(),
-                    serde_json::Value::Number(serde_json::Number::from(total)),
-                );
-            }
+            let v = enrich_report(in_path, include, top_n)?;
             let pretty = serde_json::to_string_pretty(&v)?;
             println!("{}", pretty);
             Ok(())
         }
-        // For now treat other formats as identity: print the JSON
-        _ => {
-            let s = fs::read_to_string(in_path)?;
-            println!("{}", s);
+        "yaml" | "yml" => {
+            let v = enrich_report(in_path, include, top_n)?;
+            let yaml = serde_yaml::to_string(&v)?;
+            println!("{}", yaml);
             Ok(())
         }
+        "csv" => {
+            let v = enrich_report(in_path, include, top_n)?;
+            write_csv_report(&v)?;
+            Ok(())
+        }
+        other => {
+            anyhow::bail!(
+                "unsupported report format '{}'; supported: json, yaml, csv, html",
+                other
+            );
+        }
     }
+}
+
+/// Read the input JSON, enrich with `total_files`, and apply `include`/`top_n` filtering.
+fn enrich_report(
+    in_path: &Path,
+    include: &[String],
+    top_n: usize,
+) -> Result<serde_json::Value> {
+    let s = fs::read_to_string(in_path)?;
+    let mut v: serde_json::Value = serde_json::from_str(&s)?;
+    let total = v
+        .get("entries")
+        .and_then(|e| e.as_array())
+        .map(|a| a.len())
+        .unwrap_or(0);
+    if let Some(obj) = v.as_object_mut() {
+        obj.insert(
+            "total_files".to_string(),
+            serde_json::Value::Number(serde_json::Number::from(total)),
+        );
+    }
+
+    // Apply include filter: keep only the specified top-level keys (plus always keep
+    // "version", "total_files", and "algorithm" for context).
+    if !include.is_empty() {
+        if let Some(obj) = v.as_object_mut() {
+            let always_keep: &[&str] = &["version", "total_files", "algorithm"];
+            let keys_to_keep: Vec<String> = obj
+                .keys()
+                .filter(|k| always_keep.contains(&k.as_str()) || include.iter().any(|i| i == *k))
+                .cloned()
+                .collect();
+            let all_keys: Vec<String> = obj.keys().cloned().collect();
+            for key in all_keys {
+                if !keys_to_keep.contains(&key) {
+                    obj.remove(&key);
+                }
+            }
+        }
+    }
+
+    // Apply top_n: if the value has an "entries" array, truncate to at most top_n items.
+    if top_n > 0 {
+        if let Some(entries) = v.get_mut("entries").and_then(|e| e.as_array_mut()) {
+            entries.truncate(top_n);
+        }
+    }
+
+    Ok(v)
+}
+
+/// Write CSV output for the entries in the report.
+fn write_csv_report(v: &serde_json::Value) -> Result<()> {
+    let mut wtr = csv::Writer::from_writer(std::io::stdout());
+
+    if let Some(entries) = v.get("entries").and_then(|e| e.as_array()) {
+        // Determine columns from first entry or use defaults
+        if let Some(first) = entries.first().and_then(|e| e.as_object()) {
+            let headers: Vec<&String> = first.keys().collect();
+            wtr.write_record(&headers)?;
+            for entry in entries {
+                if let Some(obj) = entry.as_object() {
+                    let row: Vec<String> = headers
+                        .iter()
+                        .map(|h| match obj.get(*h) {
+                            Some(serde_json::Value::String(s)) => s.clone(),
+                            Some(v) => v.to_string(),
+                            None => String::new(),
+                        })
+                        .collect();
+                    wtr.write_record(&row)?;
+                }
+            }
+        }
+    } else {
+        // No entries array; output the top-level keys as a single row
+        if let Some(obj) = v.as_object() {
+            let headers: Vec<&String> = obj.keys().collect();
+            wtr.write_record(&headers)?;
+            let row: Vec<String> = headers
+                .iter()
+                .map(|h| match obj.get(*h) {
+                    Some(serde_json::Value::String(s)) => s.clone(),
+                    Some(v) => v.to_string(),
+                    None => String::new(),
+                })
+                .collect();
+            wtr.write_record(&row)?;
+        }
+    }
+    wtr.flush()?;
+    Ok(())
 }
 
 #[cfg(test)]

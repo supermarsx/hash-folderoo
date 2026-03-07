@@ -122,7 +122,7 @@ pub fn generate_copy_plan(
             dst: t.path.clone(),
             op: "copy".into(),
             done: false,
-            status: None,
+            status: Some(CopyStatus::Pending),
         });
     }
 
@@ -133,7 +133,7 @@ pub fn generate_copy_plan(
             dst: t.path.clone(),
             op: "copy".into(),
             done: false,
-            status: None,
+            status: Some(CopyStatus::Pending),
         });
     }
 
@@ -159,7 +159,7 @@ pub fn generate_copy_plan(
             dst: dst_str,
             op: "copy".into(),
             done: false,
-            status: None,
+            status: Some(CopyStatus::Pending),
         });
     }
 
@@ -357,13 +357,37 @@ pub fn dry_run_copy_plan(
         println!("No copy operations to perform.");
         return;
     }
+
+    // Resolve roots from plan metadata to help locate files on disk for diff body
+    let source_root = plan
+        .meta
+        .as_ref()
+        .and_then(|m| m.source_root.as_deref())
+        .map(PathBuf::from);
+    let target_root = plan
+        .meta
+        .as_ref()
+        .and_then(|m| m.target_root.as_deref())
+        .map(PathBuf::from);
+
     if git_diff {
         for op in &plan.ops {
             let src = std::path::Path::new(&op.src);
             let dst = std::path::Path::new(&op.dst);
-            let new_file = !dst.exists();
-            let diff =
-                crate::diff::format_copy_diff(src, dst, new_file, None, include_patch, context);
+
+            // Try to resolve paths using plan roots for reading file content
+            let resolved_src = resolve_with_root(src, source_root.as_deref());
+            let resolved_dst = resolve_with_root(dst, target_root.as_deref());
+
+            let new_file = !resolved_dst.exists();
+            let diff = crate::diff::format_copy_diff(
+                &resolved_src,
+                &resolved_dst,
+                new_file,
+                None,
+                include_patch,
+                context,
+            );
             if let Some(out_path) = git_diff_output {
                 if let Err(e) = std::fs::OpenOptions::new()
                     .create(true)
@@ -389,6 +413,20 @@ pub fn dry_run_copy_plan(
             println!("  {}: {} -> {}{}", op.op, op.src, op.dst, status);
         }
     }
+}
+
+/// Try to resolve a relative path by prepending the root if the path doesn't exist as-is.
+fn resolve_with_root(path: &Path, root: Option<&Path>) -> PathBuf {
+    if path.exists() {
+        return path.to_path_buf();
+    }
+    if let Some(root) = root {
+        let candidate = root.join(path);
+        if candidate.exists() {
+            return candidate;
+        }
+    }
+    path.to_path_buf()
 }
 
 #[cfg(test)]

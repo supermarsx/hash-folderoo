@@ -40,6 +40,8 @@ blake2b_simd = "1.0"
 turboshake = "0.5"
 xxhash-rust = { version = "0.8", features = ["xxh3"] }
 wyhash = "0.6"
+meowhash = "0.3"
+digest_09 = { version = "0.9", package = "digest" }
 
 [features]
 default = ["blake3"]

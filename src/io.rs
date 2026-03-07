@@ -98,6 +98,15 @@ pub fn load_map_from_json(path: &Path) -> Result<Vec<MapEntry>> {
     Ok(entries_parsed)
 }
 
+/// Extract the `root` field from a JSON map file, if present.
+pub fn extract_root_from_json(path: &Path) -> Option<String> {
+    let s = std::fs::read_to_string(path).ok()?;
+    let v: serde_json::Value = serde_json::from_str(&s).ok()?;
+    v.get("root")
+        .and_then(|r| r.as_str())
+        .map(|s| s.to_string())
+}
+
 /// Load a map from CSV file. Expects headers matching MapEntry fields.
 pub fn load_map_from_csv(path: &Path) -> Result<Vec<MapEntry>> {
     let mut rdr = csv::Reader::from_path(path).with_context(|| format!("open csv {:?}", path))?;
