@@ -31,12 +31,13 @@ pub fn render_json_to_html(input_json: &Path, out_html: &Path) -> Result<()> {
 /// library-level export expected by the CLI: `generate_report(input, format, include, top_n)`.
 /// For `format == "html"` a sidecar HTML file is written next to the input JSON.
 /// For `format == "json"` we print an enriched JSON that includes a `total_files` key.
-/// For other formats we simply print the JSON (placeholder simple behavior).
+/// For `format == "yaml"` we print the enriched data as YAML.
+/// For `format == "csv"` we print entries as CSV rows (path, hash, size, mtime).
 pub fn generate_report(
     input: &str,
     format: &str,
-    _include: &Vec<String>,
-    _top_n: usize,
+    include: &[String],
+    top_n: usize,
 ) -> Result<()> {
     let in_path = Path::new(input);
     if !in_path.exists() {
@@ -51,31 +52,127 @@ pub fn generate_report(
             Ok(())
         }
         "json" => {
-            // Read and parse the input JSON, enrich with total_files if entries present
-            let s = fs::read_to_string(in_path)?;
-            let mut v: serde_json::Value = serde_json::from_str(&s)?;
-            let total = v
-                .get("entries")
-                .and_then(|e| e.as_array())
-                .map(|a| a.len())
-                .unwrap_or(0);
-            if let Some(obj) = v.as_object_mut() {
-                obj.insert(
-                    "total_files".to_string(),
-                    serde_json::Value::Number(serde_json::Number::from(total)),
-                );
-            }
+            let v = enrich_report(in_path, include, top_n)?;
             let pretty = serde_json::to_string_pretty(&v)?;
             println!("{}", pretty);
             Ok(())
         }
-        // For now treat other formats as identity: print the JSON
-        _ => {
-            let s = fs::read_to_string(in_path)?;
-            println!("{}", s);
+        "yaml" | "yml" => {
+            let v = enrich_report(in_path, include, top_n)?;
+            let yaml = serde_yaml::to_string(&v)?;
+            println!("{}", yaml);
             Ok(())
         }
+        "csv" => {
+            let v = enrich_report(in_path, include, top_n)?;
+            write_csv_report(&v)?;
+            Ok(())
+        }
+        other => {
+            anyhow::bail!(
+                "unsupported report format '{}'; supported: json, yaml, csv, html",
+                other
+            );
+        }
     }
+}
+
+/// Keys that are always preserved in report output regardless of the include filter.
+const ALWAYS_KEEP_KEYS: &[&str] = &["version", "total_files", "algorithm"];
+
+/// Read the input JSON, enrich with `total_files`, and apply `include`/`top_n` filtering.
+fn enrich_report(
+    in_path: &Path,
+    include: &[String],
+    top_n: usize,
+) -> Result<serde_json::Value> {
+    let s = fs::read_to_string(in_path)?;
+    let mut v: serde_json::Value = serde_json::from_str(&s)?;
+    let total = v
+        .get("entries")
+        .and_then(|e| e.as_array())
+        .map(|a| a.len())
+        .unwrap_or(0);
+    if let Some(obj) = v.as_object_mut() {
+        obj.insert(
+            "total_files".to_string(),
+            serde_json::Value::Number(serde_json::Number::from(total)),
+        );
+    }
+
+    // Apply include filter: keep only the specified top-level keys plus ALWAYS_KEEP_KEYS.
+    if !include.is_empty() {
+        if let Some(obj) = v.as_object_mut() {
+            let keys_to_keep: Vec<String> = obj
+                .keys()
+                .filter(|k| {
+                    ALWAYS_KEEP_KEYS.contains(&k.as_str()) || include.iter().any(|i| i == *k)
+                })
+                .cloned()
+                .collect();
+            let all_keys: Vec<String> = obj.keys().cloned().collect();
+            for key in all_keys {
+                if !keys_to_keep.contains(&key) {
+                    obj.remove(&key);
+                }
+            }
+        }
+    }
+
+    // Apply top_n: if the value has an "entries" array, truncate to at most top_n items.
+    if top_n > 0 {
+        if let Some(entries) = v.get_mut("entries").and_then(|e| e.as_array_mut()) {
+            entries.truncate(top_n);
+        }
+    }
+
+    Ok(v)
+}
+
+/// Write CSV output for the entries in the report.
+/// Headers are sorted alphabetically for deterministic output.
+fn write_csv_report(v: &serde_json::Value) -> Result<()> {
+    let mut wtr = csv::Writer::from_writer(std::io::stdout());
+
+    if let Some(entries) = v.get("entries").and_then(|e| e.as_array()) {
+        // Determine columns from first entry, sorted for deterministic order
+        if let Some(first) = entries.first().and_then(|e| e.as_object()) {
+            let mut headers: Vec<&String> = first.keys().collect();
+            headers.sort();
+            wtr.write_record(&headers)?;
+            for entry in entries {
+                if let Some(obj) = entry.as_object() {
+                    let row: Vec<String> = headers
+                        .iter()
+                        .map(|h| match obj.get(*h) {
+                            Some(serde_json::Value::String(s)) => s.clone(),
+                            Some(v) => v.to_string(),
+                            None => String::new(),
+                        })
+                        .collect();
+                    wtr.write_record(&row)?;
+                }
+            }
+        }
+    } else {
+        // No entries array; output the top-level keys as a single row (sorted)
+        if let Some(obj) = v.as_object() {
+            let mut headers: Vec<&String> = obj.keys().collect();
+            headers.sort();
+            wtr.write_record(&headers)?;
+            let row: Vec<String> = headers
+                .iter()
+                .map(|h| match obj.get(*h) {
+                    Some(serde_json::Value::String(s)) => s.clone(),
+                    Some(v) => v.to_string(),
+                    None => String::new(),
+                })
+                .collect();
+            wtr.write_record(&row)?;
+        }
+    }
+    wtr.flush()?;
+    Ok(())
 }
 
 #[cfg(test)]
@@ -251,5 +348,132 @@ mod tests {
 
         let _ = fs::remove_file(in_path);
         let _ = fs::remove_file(out_path);
+    }
+
+    #[test]
+    fn generate_report_yaml_output() {
+        let tmp = env::temp_dir();
+        let ts = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_secs();
+        let in_path = tmp.join(format!("yaml-report-{}.json", ts));
+
+        let sample = r#"{"version":"1","entries":[{"path":"a.txt","hash":"abc"},{"path":"b.txt","hash":"def"}]}"#;
+        fs::write(&in_path, sample).expect("write sample json");
+
+        let result = generate_report(in_path.to_str().unwrap(), "yaml", &vec![], 0);
+        assert!(result.is_ok());
+
+        let _ = fs::remove_file(in_path);
+    }
+
+    #[test]
+    fn generate_report_csv_output() {
+        let tmp = env::temp_dir();
+        let ts = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_secs();
+        let in_path = tmp.join(format!("csv-report-{}.json", ts));
+
+        let sample = r#"{"version":"1","entries":[{"path":"a.txt","hash":"abc"},{"path":"b.txt","hash":"def"}]}"#;
+        fs::write(&in_path, sample).expect("write sample json");
+
+        let result = generate_report(in_path.to_str().unwrap(), "csv", &vec![], 0);
+        assert!(result.is_ok());
+
+        let _ = fs::remove_file(in_path);
+    }
+
+    #[test]
+    fn generate_report_unsupported_format_errors() {
+        let tmp = env::temp_dir();
+        let ts = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_secs();
+        let in_path = tmp.join(format!("unsupported-{}.json", ts));
+
+        fs::write(&in_path, r#"{"version":"1"}"#).expect("write sample json");
+
+        let result = generate_report(in_path.to_str().unwrap(), "xml", &vec![], 0);
+        assert!(result.is_err());
+
+        let _ = fs::remove_file(in_path);
+    }
+
+    #[test]
+    fn enrich_report_include_filter() {
+        let tmp = env::temp_dir();
+        let ts = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_secs();
+        let in_path = tmp.join(format!("filter-{}.json", ts));
+
+        let sample = r#"{"version":"1","entries":[{"path":"a.txt"}],"stats":{"count":1},"extra":"data"}"#;
+        fs::write(&in_path, sample).expect("write sample json");
+
+        let result = enrich_report(
+            &in_path,
+            &["entries".to_string()],
+            0,
+        )
+        .unwrap();
+
+        // Should keep version (always), total_files (always), and entries (included)
+        let obj = result.as_object().unwrap();
+        assert!(obj.contains_key("version"));
+        assert!(obj.contains_key("total_files"));
+        assert!(obj.contains_key("entries"));
+        // Should not keep stats or extra
+        assert!(!obj.contains_key("stats"));
+        assert!(!obj.contains_key("extra"));
+
+        let _ = fs::remove_file(in_path);
+    }
+
+    #[test]
+    fn enrich_report_top_n_truncates() {
+        let tmp = env::temp_dir();
+        let ts = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_secs();
+        let in_path = tmp.join(format!("topn-{}.json", ts));
+
+        let sample = r#"{"version":"1","entries":[{"path":"a.txt"},{"path":"b.txt"},{"path":"c.txt"}]}"#;
+        fs::write(&in_path, sample).expect("write sample json");
+
+        let result = enrich_report(&in_path, &[], 2).unwrap();
+
+        let entries = result.get("entries").unwrap().as_array().unwrap();
+        assert_eq!(entries.len(), 2, "top_n=2 should truncate to 2 entries");
+
+        let _ = fs::remove_file(in_path);
+    }
+
+    #[test]
+    fn enrich_report_no_filter_keeps_all() {
+        let tmp = env::temp_dir();
+        let ts = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_secs();
+        let in_path = tmp.join(format!("nofilter-{}.json", ts));
+
+        let sample = r#"{"version":"1","entries":[{"path":"a.txt"}],"stats":{"count":1}}"#;
+        fs::write(&in_path, sample).expect("write sample json");
+
+        let result = enrich_report(&in_path, &[], 0).unwrap();
+
+        let obj = result.as_object().unwrap();
+        assert!(obj.contains_key("version"));
+        assert!(obj.contains_key("entries"));
+        assert!(obj.contains_key("stats"));
+        assert!(obj.contains_key("total_files"));
+
+        let _ = fs::remove_file(in_path);
     }
 }

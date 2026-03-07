@@ -98,6 +98,15 @@ pub fn load_map_from_json(path: &Path) -> Result<Vec<MapEntry>> {
     Ok(entries_parsed)
 }
 
+/// Extract the `root` field from a JSON map file, if present.
+pub fn extract_root_from_json(path: &Path) -> Option<String> {
+    let s = std::fs::read_to_string(path).ok()?;
+    let v: serde_json::Value = serde_json::from_str(&s).ok()?;
+    v.get("root")
+        .and_then(|r| r.as_str())
+        .map(|s| s.to_string())
+}
+
 /// Load a map from CSV file. Expects headers matching MapEntry fields.
 pub fn load_map_from_csv(path: &Path) -> Result<Vec<MapEntry>> {
     let mut rdr = csv::Reader::from_path(path).with_context(|| format!("open csv {:?}", path))?;
@@ -391,5 +400,31 @@ mod tests {
         std::fs::write(&p, b"{ this is not valid json }").unwrap();
         let result = load_map_from_json(&p);
         assert!(result.is_err());
+    }
+
+    #[test]
+    fn extract_root_from_json_with_root() {
+        let dir = tempdir().unwrap();
+        let p = dir.path().join("with_root.json");
+        let sample = r#"{"version":1,"root":"/data/files","entries":[]}"#;
+        std::fs::write(&p, sample).unwrap();
+        let root = extract_root_from_json(&p);
+        assert_eq!(root, Some("/data/files".to_string()));
+    }
+
+    #[test]
+    fn extract_root_from_json_without_root() {
+        let dir = tempdir().unwrap();
+        let p = dir.path().join("no_root.json");
+        let sample = r#"{"version":1,"entries":[]}"#;
+        std::fs::write(&p, sample).unwrap();
+        let root = extract_root_from_json(&p);
+        assert_eq!(root, None);
+    }
+
+    #[test]
+    fn extract_root_from_json_nonexistent_file() {
+        let root = extract_root_from_json(Path::new("/nonexistent/file.json"));
+        assert_eq!(root, None);
     }
 }
