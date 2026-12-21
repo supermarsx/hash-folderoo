@@ -7,6 +7,8 @@ on:
 
 jobs:
   prepare:
+    # Hold the legacy publisher until the new artifact verification gate is in place.
+    if: ${{ false }}
     runs-on: ubuntu-latest
     outputs:
       release_id: ${{ steps.create_release.outputs.id }}
