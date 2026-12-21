@@ -1,247 +1,142 @@
-name: Release (auto)
-
+name: Native packages and release
 on:
   push:
-    branches:
-      - main
+    branches: [main]
+    paths: ['Cargo.toml', 'Cargo.lock', 'src/**', 'tests/**', 'packaging/native/**', '.github/workflows/release.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: native-packages-${{ github.ref }}
+  cancel-in-progress: false
 
 jobs:
-  prepare:
-    # Hold the legacy publisher until the new artifact verification gate is in place.
-    if: ${{ false }}
-    runs-on: ubuntu-latest
-    outputs:
-      release_id: ${{ steps.create_release.outputs.id }}
-      upload_url: ${{ steps.create_release.outputs.upload_url }}
-      version: ${{ steps.set_version.outputs.version }}
+  quality:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
-      - name: Get short SHA and create version
-        id: set_version
-        run: |
-          SHORT_SHA=$(git rev-parse --short HEAD)
-          VERSION=v${SHORT_SHA}
-          echo "version=$VERSION" >> $GITHUB_OUTPUT
-          echo "short_sha=$SHORT_SHA" >> $GITHUB_OUTPUT
-      - name: Create GitHub release
-        id: create_release
-        uses: actions/create-release@v1
         with:
-          tag_name: ${{ steps.set_version.outputs.version }}
-          release_name: ${{ steps.set_version.outputs.version }}
-          body: "Automated release for commit ${{ steps.set_version.outputs.short_sha }}"
-          draft: false
-          prerelease: false
-        env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          persist-credentials: false
+      - run: rustup toolchain install stable --profile minimal --component rustfmt,clippy
+      - run: python3 -m unittest discover -s packaging/native -q
+      - run: cargo +stable fmt --all -- --check
+      - run: cargo +stable clippy --locked --all-targets -- -D warnings
 
-  build-and-upload:
-    needs: prepare
-    runs-on: ${{ matrix.os }}
+  build:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ${{ matrix.runner }}
     strategy:
+      fail-fast: false
       matrix:
         include:
-          - os: ubuntu-latest
-            target: x86_64-unknown-linux-gnu
-          - os: ubuntu-latest
-            target: aarch64-unknown-linux-gnu
-          - os: windows-latest
-            target: x86_64-pc-windows-msvc
-          - os: windows-latest
-            target: aarch64-pc-windows-msvc
-          - os: macos-latest
-            target: x86_64-apple-darwin
-          - os: macos-latest
-            target: aarch64-apple-darwin
+          - {runner: ubuntu-24.04, os: linux, arch: x64, target: x86_64-unknown-linux-gnu}
+          - {runner: ubuntu-24.04-arm, os: linux, arch: arm64, target: aarch64-unknown-linux-gnu}
+          - {runner: windows-2025, os: windows, arch: x64, target: x86_64-pc-windows-msvc}
+          - {runner: windows-11-arm, os: windows, arch: arm64, target: aarch64-pc-windows-msvc}
+          - {runner: macos-15-intel, os: macos, arch: x64, target: x86_64-apple-darwin}
+          - {runner: macos-15, os: macos, arch: arm64, target: aarch64-apple-darwin}
+    env:
+      PLATFORM: ${{ matrix.os }}
+      PACKAGE_ARCH: ${{ matrix.arch }}
+      TARGET: ${{ matrix.target }}
     steps:
       - uses: actions/checkout@v4
-      - name: Set up Rust
-        uses: actions-rs/toolchain@v1
         with:
-          toolchain: stable
-      - name: Add rust target
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.12'
+      - if: matrix.os == 'linux'
         run: |
-          rustup target add ${{ matrix.target }} || true
-      - name: Build release binary
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends rpm cpio
+      - if: matrix.os == 'windows'
+        shell: pwsh
         run: |
-          set -e
-          cargo build --release --target ${{ matrix.target }}
-      - name: Package binary
-        id: pack
+          if (-not (Get-Command makensis.exe -ErrorAction SilentlyContinue) -and -not (Test-Path (Join-Path ${env:ProgramFiles(x86)} 'NSIS\makensis.exe'))) {
+            choco install nsis --yes --no-progress --version=3.11
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          }
+      - name: Test and build on the actual architecture
+        shell: bash
         run: |
-          BINNAME=hash-folderoo
-          TARGET_DIR=target/${{ matrix.target }}/release
-          OUT_DIR=dist
-          rm -rf ${OUT_DIR}
-          mkdir -p ${OUT_DIR}
-          case "${{ matrix.os }}" in
-            windows-latest)
-              cp ${TARGET_DIR}/${BINNAME}.exe ${OUT_DIR}/ || true
-              cd ${OUT_DIR}
-              powershell -Command "Compress-Archive -Path * -DestinationPath ${BINNAME}-${{ matrix.target }}.zip"
-              echo "asset_file=${PWD}/${BINNAME}-${{ matrix.target }}.zip" >> $GITHUB_OUTPUT
-              ;;
-            *)
-              cp ${TARGET_DIR}/${BINNAME} ${OUT_DIR}/ || true
-              tar -czf ${BINNAME}-${{ matrix.target }}.tar.gz -C ${OUT_DIR} .
-              echo "asset_file=${PWD}/${BINNAME}-${{ matrix.target }}.tar.gz" >> $GITHUB_OUTPUT
-              ;;
-          esac
-      - name: Generate checksum for asset
-        id: checksum
-        run: |
-          ASSET=${{ steps.pack.outputs.asset_file }}
-          if [ -f "${ASSET}" ]; then
-            case "${{ matrix.os }}" in
-              windows-latest)
-                # on windows runner use PowerShell
-                pwsh -Command "Get-FileHash -Algorithm SHA256 '${ASSET}' | ForEach-Object { \"$($_.Hash)  $(Split-Path -Leaf '${ASSET}')\" }" > ${ASSET}.sha256
-                ;;
-              *)
-                sha256sum "${ASSET}" > ${ASSET}.sha256
-                ;;
-            esac
-            echo "checksum_file=${ASSET}.sha256" >> $GITHUB_OUTPUT
-          else
-            echo "checksum_file=" >> $GITHUB_OUTPUT
-          fi
+          set -euo pipefail
+          rustup toolchain install stable --profile minimal
+          test "$(rustc +stable -vV | sed -n 's/^host: //p')" = "$TARGET"
+          cargo +stable test --locked --all-targets
+          cargo +stable build --locked --release
+          exe=target/release/hash-folderoo
+          if [[ "$PLATFORM" == windows ]]; then exe="$exe.exe"; fi
+          version="$(python -c 'import tomllib; print(tomllib.load(open("Cargo.toml","rb"))["package"]["version"])')"
+          test "$("$exe" --version | tr -d '\r')" = "hash-folderoo $version"
+          temp="$(mktemp -d)"
+          mkdir -p "$temp/one" "$temp/two"
+          printf '%s\n' sample > "$temp/one/keep.txt"
+          cp "$temp/one/keep.txt" "$temp/two/keep.txt"
+          "$exe" hashmap --path "$temp/one" --format json > "$temp/map.json"
+          python -c 'import json,sys; p=json.load(open(sys.argv[1])); assert isinstance(p,(dict,list)) and "keep.txt" in str(p)' "$temp/map.json"
+          "$exe" compare --source "$temp/one" --target "$temp/two" --format json > "$temp/diff.json"
+          python -m json.tool "$temp/diff.json" > /dev/null
+          python packaging/native/package.py --os "$PLATFORM" --arch "$PACKAGE_ARCH" --version "$version" --binary "$exe" --license license.md --out dist
+          printf 'PACKAGE_VERSION=%s\n' "$version" >> "$GITHUB_ENV"
+      - name: Build and verify Windows installers
+        if: matrix.os == 'windows'
+        shell: pwsh
+        run: >
+          ./packaging/native/windows.ps1 -Version $env:PACKAGE_VERSION -Architecture $env:PACKAGE_ARCH
+      - uses: actions/upload-artifact@v4
+        with:
+          name: native-${{ matrix.os }}-${{ matrix.arch }}
+          path: |
+            dist/*.deb
+            dist/*.rpm
+            dist/*.tar.gz
+            dist/*.pkg
+            dist/*.zip
+            dist/*.msi
+            dist/*-setup.exe
+          if-no-files-found: error
 
-      - name: Upload release asset
-        uses: actions/upload-release-asset@v1
-        with:
-          upload_url: ${{ needs.prepare.outputs.upload_url }}
-          asset_path: ${{ steps.pack.outputs.asset_file }}
-          asset_name: ${{ matrix.target }}-${{ needs.prepare.outputs.version }}
-          asset_content_type: application/octet-stream
-        env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-      - name: Debug list
-        if: ${{ always() }}
-        run: ls -la dist || true
-      - name: Upload checksum asset
-        if: steps.checksum.outputs.checksum_file != ''
-        uses: actions/upload-release-asset@v1
-        with:
-          upload_url: ${{ needs.prepare.outputs.upload_url }}
-          asset_path: ${{ steps.checksum.outputs.checksum_file }}
-          asset_name: ${{ matrix.target }}-${{ needs.prepare.outputs.version }}.sha256
-          asset_content_type: text/plain
-        env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-      - name: Upload workflow artifact (dist)
-        if: always()
-        uses: actions/upload-artifact@v4
-        with:
-          name: ${{ matrix.target }}-${{ needs.prepare.outputs.version }}
-          path: dist/**
-      # done
-
-  finalize:
-    needs: [prepare, build-and-upload]
-    runs-on: ubuntu-latest
+  publish:
+    needs: [quality, build]
+    if: github.ref == 'refs/heads/main' && vars.FOLDEROO_PUBLISH_VERIFIED == 'true'
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
     steps:
-      - name: Download all build artifacts
-        uses: actions/download-artifact@v4
+      - uses: actions/checkout@v4
         with:
-          path: artifacts
-
-      - name: Aggregate SHA256 checksums
-        id: aggregate
-        run: |
-          cd artifacts || exit 0
-          # Find all .sha256 files and concatenate into checksums.txt
-          find . -type f -name '*.sha256' -exec cat {} \; > SHA256SUMS.txt || true
-          echo "checksum_file=artifacts/SHA256SUMS.txt" >> $GITHUB_OUTPUT
-
-      - name: Upload aggregated checksums to release
-        uses: actions/upload-release-asset@v1
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
         with:
-          upload_url: ${{ needs.prepare.outputs.upload_url }}
-          asset_path: ${{ steps.aggregate.outputs.checksum_file }}
-          asset_name: SHA256SUMS-${{ needs.prepare.outputs.version }}.txt
-          asset_content_type: text/plain
+          pattern: native-*
+          path: packages
+      - name: Verify the exact archive and installer inventory
+        run: python3 packaging/native/release_gate.py packages release
+      - name: Create a draft, verify exact uploaded assets, then make it public
         env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-
-      - name: Checkout repo for packaging updates
-        uses: actions/checkout@v4
-        with:
-          persist-credentials: true
-
-      - name: Prepare packaging files
-        id: prep
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
         run: |
-          VERSION=${{ needs.prepare.outputs.version }}
-          echo "version=${VERSION}" > version.out
-          # read checksums into variables
-          cd artifacts || exit 0
-          # Normalize file names
-          find . -type f -name '*.sha256' -print0 | while IFS= read -r -d '' f; do
-            # file content like: <hash>  filename
-            HASH=$(awk '{print $1}' "$f")
-            FNAME=$(awk '{print $2}' "$f")
-            case "$FNAME" in
-              *x86_64-pc-windows-msvc*.zip)
-                echo "SHA256_WINDOWS_X86_64=$HASH" >> ../version.out
-                ;;
-              *aarch64-pc-windows-msvc*.zip)
-                echo "SHA256_WINDOWS_AARCH64=$HASH" >> ../version.out
-                ;;
-              *x86_64-apple-darwin*.tar.gz)
-                echo "SHA256_MACOS_X86_64=$HASH" >> ../version.out
-                ;;
-              *aarch64-apple-darwin*.tar.gz)
-                echo "SHA256_MACOS_AARCH64=$HASH" >> ../version.out
-                ;;
-              *x86_64-unknown-linux-gnu*.tar.gz)
-                echo "SHA256_LINUX_X86_64=$HASH" >> ../version.out
-                ;;
-              *aarch64-unknown-linux-gnu*.tar.gz)
-                echo "SHA256_LINUX_AARCH64=$HASH" >> ../version.out
-                ;;
-              *)
-                echo "UNKNOWN:$FNAME -> $HASH" >> ../version.out
-                ;;
-            esac
-          done
-
-      - name: Update packaging templates
-        run: |
-          set -e
-          VERSION=$(cat version.out | sed -n 's/^version=//p')
-          SHA_WIN_X86=$(cat version.out | sed -n 's/^SHA256_WINDOWS_X86_64=//p')
-          SHA_WIN_AA=$(cat version.out | sed -n 's/^SHA256_WINDOWS_AARCH64=//p')
-          SHA_MAC_X86=$(cat version.out | sed -n 's/^SHA256_MACOS_X86_64=//p')
-          SHA_MAC_AA=$(cat version.out | sed -n 's/^SHA256_MACOS_AARCH64=//p')
-          SHA_LIN_X86=$(cat version.out | sed -n 's/^SHA256_LINUX_X86_64=//p')
-          SHA_LIN_AA=$(cat version.out | sed -n 's/^SHA256_LINUX_AARCH64=//p')
-
-          # Update scoop manifest
-          jq --arg ver "${VERSION}" --arg sha "${SHA_WIN_X86}" '.version = $ver | .architecture["64bit"].hash = $sha | .architecture["64bit"].url |= sub("vSHORT"; $ver)' packaging/scoop/manifest.json > /tmp/manifest.json
-          mv /tmp/manifest.json packaging/scoop/manifest.json
-
-          # Update homebrew formula template in-place
-          sed -i "s/vSHORT/${VERSION}/g" packaging/homebrew/hash-folderoo.rb
-          sed -i "s/SHA256_PLACEHOLDER_MACOS_X86_64/${SHA_MAC_X86:-SHA256_PLACEHOLDER}/g" packaging/homebrew/hash-folderoo.rb
-          sed -i "s/SHA256_PLACEHOLDER_MACOS_AARCH64/${SHA_MAC_AA:-SHA256_PLACEHOLDER}/g" packaging/homebrew/hash-folderoo.rb
-          sed -i "s/SHA256_PLACEHOLDER_LINUX_AARCH64/${SHA_LIN_AA:-SHA256_PLACEHOLDER}/g" packaging/homebrew/hash-folderoo.rb
-          sed -i "s/SHA256_PLACEHOLDER_LINUX_X86_64/${SHA_LIN_X86:-SHA256_PLACEHOLDER}/g" packaging/homebrew/hash-folderoo.rb
-
-      - name: Commit updated packaging files
-        run: |
-          BRANCH=release-manifests-${{ needs.prepare.outputs.version }}
-          git config user.name "github-actions[bot]"
-          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git checkout -b ${BRANCH}
-          git add packaging/homebrew/hash-folderoo.rb packaging/scoop/manifest.json
-          git commit -m "chore(packaging): update manifests for ${{ needs.prepare.outputs.version }}"
-          git push --set-upstream origin ${BRANCH}
-
-      - name: Create pull request for packaging updates
-        uses: peter-evans/create-pull-request@v5
-        with:
-          token: ${{ secrets.GITHUB_TOKEN }}
-          commit-message: "chore(packaging): update manifests for ${{ needs.prepare.outputs.version }}"
-          branch: release-manifests-${{ needs.prepare.outputs.version }}
-          title: "chore(packaging): update manifests for ${{ needs.prepare.outputs.version }}"
-          body: "This PR updates the packaging templates (Homebrew & Scoop) for release ${{ needs.prepare.outputs.version }}. Review and merge to publish to taps/buckets."
+          set -euo pipefail
+          version="$(python3 -c 'import tomllib; print(tomllib.load(open("Cargo.toml","rb"))["package"]["version"])')"
+          tag="v$version"
+          test "$(gh api "repos/$GITHUB_REPOSITORY/branches/main" --jq .commit.sha)" = "$GITHUB_SHA"
+          if git ls-remote --exit-code origin "refs/tags/$tag" >/dev/null; then
+            echo "Tag $tag already exists, leaving that release unchanged."
+            exit 0
+          else
+            test "$?" -eq 2
+          fi
+          if gh release view "$tag" >/dev/null 2>&1; then
+            echo "A release or draft already exists for $tag; no overwrite."
+            exit 0
+          fi
+          gh release create "$tag" --draft --target "$GITHUB_SHA" --title "Hash Folderoo $version" --generate-notes release/*
+          gh api "repos/$GITHUB_REPOSITORY/releases" --paginate --slurp |
+            jq -e --arg tag "$tag" '[.[][] | select(.tag_name == $tag)] |
+              if length == 1 then .[0] | {isDraft: .draft, assets: .assets} else error("Expected one draft") end' > release.json
+          python3 packaging/native/release_gate.py --check-upload release release.json
+          test "$(gh api "repos/$GITHUB_REPOSITORY/branches/main" --jq .commit.sha)" = "$GITHUB_SHA"
+          gh release edit "$tag" --draft=false --latest

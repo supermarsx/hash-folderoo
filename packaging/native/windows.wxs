@@ -1,0 +1,19 @@
+<Wix xmlns="http://wixtoolset.org/schemas/v4/wxs">
+  <Package Name="Hash Folderoo" Manufacturer="supermarsx" Version="$(var.Version)"
+    UpgradeCode="37D88C66-2C9B-4A38-AB3B-FD81F3E05AC7" Scope="perUser">
+    <MajorUpgrade DowngradeErrorMessage="A newer Hash Folderoo is installed." />
+    <MediaTemplate EmbedCab="yes" />
+    <StandardDirectory Id="LocalAppDataFolder">
+      <Directory Id="INSTALLDIR" Name="Hash Folderoo" />
+    </StandardDirectory>
+    <ComponentGroup Id="Files" Directory="INSTALLDIR">
+      <Component Id="Exe" Guid="*">
+        <File Source="$(var.Payload)\hash-folderoo.exe" />
+      </Component>
+      <Component Id="License" Guid="*">
+        <File Source="$(var.Payload)\license.md" />
+      </Component>
+    </ComponentGroup>
+    <Feature Id="Product" Title="Hash Folderoo"><ComponentGroupRef Id="Files" /></Feature>
+  </Package>
+</Wix>
