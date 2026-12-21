@@ -166,8 +166,97 @@ pub fn generate_copy_plan(
     plan
 }
 
+/// Generate a directional copy plan using comparison keys relative to known roots.
+pub fn generate_rooted_copy_plan(
+    report: &ComparisonReport,
+    source_root: &Path,
+    target_root: &Path,
+) -> Result<CopyPlan> {
+    let source_root = crate::io::checked_directory(source_root)?;
+    let target_root = crate::io::checked_directory(target_root)?;
+    anyhow::ensure!(
+        !source_root.starts_with(&target_root) && !target_root.starts_with(&source_root),
+        "copy roots must be different and must not overlap"
+    );
+    let to_utf8 = |path: &Path| -> Result<String> {
+        Ok(path
+            .to_str()
+            .context("copy plan requires UTF-8 paths")?
+            .to_owned())
+    };
+    let mut plan = CopyPlan {
+        meta: Some(PlanMetadata {
+            version: 1,
+            generated_at: Utc::now().to_rfc3339(),
+            source_root: Some(to_utf8(&source_root)?),
+            target_root: Some(to_utf8(&target_root)?),
+        }),
+        ops: Vec::new(),
+    };
+    let mut files: Vec<_> = report
+        .changed
+        .iter()
+        .chain(&report.moved)
+        .map(|(entry, _)| entry)
+        .chain(&report.missing)
+        .collect();
+    files.sort_unstable_by(|a, b| a.path.cmp(&b.path));
+    for entry in files {
+        let relative = crate::io::relative_file_path(Path::new(&entry.path))?;
+        let relative = to_utf8(&relative)?;
+        plan.ops.push(CopyOp {
+            src: relative.clone(),
+            dst: relative,
+            op: "copy".into(),
+            done: false,
+            status: Some(CopyStatus::Pending),
+        });
+    }
+    Ok(plan)
+}
+
+fn resolve_checked(path: &Path, root: Option<&Path>) -> Result<PathBuf> {
+    let resolved = if let Some(root) = root {
+        let declared = crate::io::absolute_path(root)?;
+        let canonical = crate::io::checked_directory(root)?;
+        let relative = if path.is_absolute() {
+            path.strip_prefix(&declared)
+                .or_else(|_| path.strip_prefix(&canonical))
+                .with_context(|| format!("path is outside its root: {}", path.display()))?
+        } else {
+            path
+        };
+        canonical.join(crate::io::relative_file_path(relative)?)
+    } else {
+        anyhow::ensure!(
+            path.is_absolute(),
+            "relative plan paths require a declared root: {}",
+            path.display()
+        );
+        crate::io::absolute_path(path)?
+    };
+    crate::io::reject_link_components(&resolved)?;
+    Ok(resolved)
+}
+
 pub fn write_plan(path: &Path, plan: &CopyPlan) -> Result<()> {
     crate::io::write_json(path, plan)
+}
+
+/// Save a newly generated plan without replacing any existing path.
+pub fn write_new_plan(path: &Path, plan: &CopyPlan) -> Result<()> {
+    let path = crate::io::absolute_path(path)?;
+    let parent = path
+        .parent()
+        .context("plan output has no parent")?
+        .canonicalize()?;
+    let path = parent.join(path.file_name().context("plan output has no filename")?);
+    let mut temp = tempfile::NamedTempFile::new_in(&parent)?;
+    serde_json::to_writer_pretty(&mut temp, plan)?;
+    temp.as_file().sync_all()?;
+    temp.persist_noclobber(&path)
+        .with_context(|| format!("save new plan {}", path.display()))?;
+    Ok(())
 }
 
 /// Execute a copy plan performing filesystem operations.
@@ -176,8 +265,14 @@ pub fn write_plan(path: &Path, plan: &CopyPlan) -> Result<()> {
 /// - Copy file contents
 /// - Try to preserve file permissions
 fn resolve_destination(dst: &Path, strategy: ConflictStrategy) -> Result<Option<PathBuf>> {
-    if !dst.exists() {
-        return Ok(Some(dst.to_path_buf()));
+    match fs::symlink_metadata(dst) {
+        Ok(metadata) => anyhow::ensure!(
+            metadata.is_file() && !crate::io::is_link(&metadata),
+            "copy destination is not a regular file: {}",
+            dst.display()
+        ),
+        Err(e) if e.kind() == stdio::ErrorKind::NotFound => return Ok(Some(dst.to_path_buf())),
+        Err(e) => return Err(e).with_context(|| format!("inspect {}", dst.display())),
     }
     match strategy {
         ConflictStrategy::Overwrite => Ok(Some(dst.to_path_buf())),
@@ -195,8 +290,12 @@ fn resolve_destination(dst: &Path, strategy: ConflictStrategy) -> Result<Option<
                 if let Some(e) = &ext {
                     candidate = candidate.with_extension(e);
                 }
-                if !candidate.exists() {
-                    return Ok(Some(candidate));
+                match fs::symlink_metadata(&candidate) {
+                    Err(e) if e.kind() == stdio::ErrorKind::NotFound => return Ok(Some(candidate)),
+                    Err(e) => {
+                        return Err(e).with_context(|| format!("inspect {}", candidate.display()))
+                    }
+                    Ok(_) => {}
                 }
                 idx += 1;
                 if idx > 10_000 {
@@ -216,121 +315,158 @@ pub fn execute_copy_plan(
     context: usize,
     git_diff_output: Option<&Path>,
 ) -> Result<()> {
-    for i in 0..plan.ops.len() {
-        // take a short-lived mutable borrow for the current op
-        if plan.ops[i].done || plan.ops[i].status == Some(CopyStatus::Done) {
-            println!(
-                "Skipping completed op {} -> {}",
-                plan.ops[i].src, plan.ops[i].dst
-            );
+    let source_root = plan
+        .meta
+        .as_ref()
+        .and_then(|m| m.source_root.as_deref())
+        .map(Path::new);
+    let target_root = plan
+        .meta
+        .as_ref()
+        .and_then(|m| m.target_root.as_deref())
+        .map(Path::new);
+    let mut sources = std::collections::HashSet::new();
+    let mut destinations = std::collections::HashSet::new();
+    let persist_resolved = persist_path.map(crate::io::absolute_path).transpose()?;
+    if let Some(path) = persist_resolved.as_deref() {
+        crate::io::reject_link_components(path)?;
+    }
+    let mut checked = Vec::new();
+    for (index, op) in plan.ops.iter().enumerate() {
+        if op.done || op.status == Some(CopyStatus::Done) {
             continue;
         }
-        // clone path strings to avoid holding immutable borrows while we mutate status
-        let src_str = plan.ops[i].src.clone();
-        let dst_str = plan.ops[i].dst.clone();
-        let src = Path::new(&src_str);
-        let dst = Path::new(&dst_str);
-
-        // Ensure source exists
-        if !src.exists() {
-            // mark failed and persist (if requested) so user can inspect and resume later
-            plan.ops[i].status = Some(CopyStatus::Failed);
-            if let Some(path) = persist_path {
-                write_plan(path, plan)?;
+        let paths = (|| -> Result<(PathBuf, PathBuf)> {
+            anyhow::ensure!(op.op == "copy", "unsupported operation {}", op.op);
+            let src = resolve_checked(Path::new(&op.src), source_root)?;
+            let dst = resolve_checked(Path::new(&op.dst), target_root)?;
+            anyhow::ensure!(
+                src != dst,
+                "source and destination are the same: {}",
+                src.display()
+            );
+            anyhow::ensure!(
+                fs::symlink_metadata(&src).is_ok_and(|m| m.is_file() && !crate::io::is_link(&m)),
+                "source is not a regular file: {}",
+                src.display()
+            );
+            if let Some(plan_path) = persist_resolved.as_deref() {
+                anyhow::ensure!(
+                    src != plan_path && dst != plan_path,
+                    "operation aliases the persisted plan file"
+                );
             }
-            anyhow::bail!("source file does not exist: {}", src.display());
+            anyhow::ensure!(
+                destinations.insert(dst.clone()),
+                "duplicate copy destination: {}",
+                dst.display()
+            );
+            sources.insert(src.clone());
+            Ok((src, dst))
+        })();
+        // Keep the failure journal informative even when no filesystem copy was attempted.
+        match paths {
+            Ok((src, dst)) => checked.push((index, src, dst)),
+            Err(e) => {
+                plan.ops[index].status = Some(CopyStatus::Failed);
+                if let Some(path) = persist_path {
+                    write_plan(path, plan)?;
+                }
+                return Err(e);
+            }
         }
-
-        if let Some(parent) = dst.parent() {
-            fs::create_dir_all(parent)
-                .with_context(|| format!("create parent dirs {:?}", parent))?;
-        }
-
-        let target_path = match resolve_destination(dst, opts.conflict)? {
-            Some(p) => p,
-            None => continue,
+    }
+    anyhow::ensure!(
+        destinations.is_disjoint(&sources),
+        "plan destination aliases another source"
+    );
+    for (index, src, dst) in checked {
+        let target_path = match resolve_destination(&dst, opts.conflict)? {
+            Some(path) => path,
+            None => {
+                println!("Skipped existing destination: {}", dst.display());
+                continue;
+            }
         };
-
-        // mark in-progress and persist immediately (if requested)
-        plan.ops[i].status = Some(CopyStatus::InProgress);
-        if let Some(path) = persist_path {
-            write_plan(path, plan)?;
-        }
-
-        // perform copy
-        if let Err(e) = fs::copy(src, &target_path)
-            .with_context(|| format!("copy {:?} -> {:?}", src, target_path))
-        {
-            // store failed status and persist before returning
-            plan.ops[i].status = Some(CopyStatus::Failed);
-            if let Some(path) = persist_path {
-                write_plan(path, plan)?;
-            }
-            return Err(e);
-        }
-
-        if git_diff {
-            let diff = crate::diff::format_copy_diff(
-                src,
+        anyhow::ensure!(
+            !sources.contains(&target_path) && persist_resolved.as_ref() != Some(&target_path),
+            "resolved destination aliases a source or plan"
+        );
+        let new_file = fs::symlink_metadata(&target_path)
+            .is_err_and(|e| e.kind() == stdio::ErrorKind::NotFound);
+        let diff = git_diff.then(|| {
+            crate::diff::format_copy_diff(
+                &src,
                 &target_path,
-                !dst.exists(),
+                new_file,
                 None,
                 include_patch,
                 context,
+            )
+        });
+
+        plan.ops[index].status = Some(CopyStatus::InProgress);
+        if let Some(path) = persist_path {
+            write_plan(path, plan)?;
+        }
+        let copied = (|| -> Result<()> {
+            crate::io::reject_link_components(&src)?;
+            crate::io::reject_link_components(&target_path)?;
+            let parent = target_path
+                .parent()
+                .context("copy destination has no parent")?;
+            fs::create_dir_all(parent)?;
+            let mut input = fs::File::open(&src)?;
+            let metadata = input.metadata()?;
+            anyhow::ensure!(
+                metadata.is_file(),
+                "source is not a regular file: {}",
+                src.display()
             );
+            let mut temp = tempfile::NamedTempFile::new_in(parent)?;
+            stdio::copy(&mut input, temp.as_file_mut())?;
+            if opts.preserve_times {
+                if let (Ok(modified), Ok(accessed)) = (metadata.modified(), metadata.accessed()) {
+                    filetime::set_file_handle_times(
+                        temp.as_file(),
+                        Some(FileTime::from_system_time(accessed)),
+                        Some(FileTime::from_system_time(modified)),
+                    )?;
+                }
+            }
+            temp.as_file().set_permissions(metadata.permissions())?;
+            temp.as_file().sync_all()?;
+            crate::io::reject_link_components(&target_path)?;
+            if matches!(opts.conflict, ConflictStrategy::Overwrite) {
+                temp.persist(&target_path)?;
+            } else {
+                temp.persist_noclobber(&target_path)?;
+            }
+            Ok(())
+        })();
+        if let Err(e) = copied {
+            plan.ops[index].status = Some(CopyStatus::Failed);
+            if let Some(path) = persist_path {
+                write_plan(path, plan)?;
+            }
+            return Err(e)
+                .with_context(|| format!("copy {} -> {}", src.display(), target_path.display()));
+        }
+        plan.ops[index].done = true;
+        plan.ops[index].status = Some(CopyStatus::Done);
+        if let Some(path) = persist_path {
+            write_plan(path, plan)?;
+        }
+        if let Some(diff) = diff {
             if let Some(out_path) = git_diff_output {
-                // append to file
-                if let Err(e) = std::fs::OpenOptions::new()
+                fs::OpenOptions::new()
                     .create(true)
                     .append(true)
-                    .open(out_path)
-                    .and_then(|mut f| f.write_all(diff.as_bytes()))
-                {
-                    let _ = writeln!(
-                        stdio::stderr(),
-                        "warning: failed writing diff to {}: {}",
-                        out_path.display(),
-                        e
-                    );
-                }
+                    .open(out_path)?
+                    .write_all(diff.as_bytes())?;
             } else {
                 println!("{}", diff);
             }
-        }
-
-        // preserve permissions if possible
-        if let Ok(metadata) = fs::metadata(src) {
-            let perms = metadata.permissions();
-            if let Err(e) = fs::set_permissions(&target_path, perms) {
-                // non-fatal; log to stderr
-                let _ = writeln!(
-                    stdio::stderr(),
-                    "warning: failed to set permissions on {}: {}",
-                    target_path.display(),
-                    e
-                );
-            }
-
-            if opts.preserve_times {
-                if let (Ok(modified), Ok(accessed)) = (metadata.modified(), metadata.accessed()) {
-                    let mtime = FileTime::from_system_time(modified);
-                    let atime = FileTime::from_system_time(accessed);
-                    if let Err(e) = filetime::set_file_times(&target_path, atime, mtime) {
-                        let _ = writeln!(
-                            stdio::stderr(),
-                            "warning: failed to set timestamps on {}: {}",
-                            target_path.display(),
-                            e
-                        );
-                    }
-                }
-            }
-        }
-        plan.ops[i].done = true;
-        plan.ops[i].status = Some(CopyStatus::Done);
-        if let Some(path) = persist_path {
-            // mutable borrow ended here; safe to write the plan
-            write_plan(path, plan)?;
         }
     }
     Ok(())
@@ -343,7 +479,7 @@ pub fn dry_run_copy_plan(
     include_patch: bool,
     context: usize,
     git_diff_output: Option<&Path>,
-) {
+) -> Result<()> {
     if let Some(meta) = &plan.meta {
         println!("Plan generated at {}", meta.generated_at);
         if let Some(src) = &meta.source_root {
@@ -355,7 +491,7 @@ pub fn dry_run_copy_plan(
     }
     if plan.ops.is_empty() {
         println!("No copy operations to perform.");
-        return;
+        return Ok(());
     }
 
     // Resolve roots from plan metadata to help locate files on disk for diff body
@@ -375,9 +511,8 @@ pub fn dry_run_copy_plan(
             let src = std::path::Path::new(&op.src);
             let dst = std::path::Path::new(&op.dst);
 
-            // Try to resolve paths using plan roots for reading file content
-            let resolved_src = resolve_with_root(src, source_root.as_deref());
-            let resolved_dst = resolve_with_root(dst, target_root.as_deref());
+            let resolved_src = resolve_checked(src, source_root.as_deref())?;
+            let resolved_dst = resolve_checked(dst, target_root.as_deref())?;
 
             let new_file = !resolved_dst.exists();
             let diff = crate::diff::format_copy_diff(
@@ -413,9 +548,11 @@ pub fn dry_run_copy_plan(
             println!("  {}: {} -> {}{}", op.op, op.src, op.dst, status);
         }
     }
+    Ok(())
 }
 
-/// Try to resolve a relative path by prepending the root if the path doesn't exist as-is.
+/// Old helper exercised only by compatibility tests.
+#[cfg(test)]
 fn resolve_with_root(path: &Path, root: Option<&Path>) -> PathBuf {
     if path.exists() {
         return path.to_path_buf();
@@ -661,7 +798,7 @@ mod tests {
         fs::write(&src, b"timestamp test").unwrap();
 
         // Set a specific modification time
-        use std::time::{UNIX_EPOCH, Duration};
+        use std::time::{Duration, UNIX_EPOCH};
         let old_time = UNIX_EPOCH + Duration::from_secs(1000000);
         filetime::set_file_mtime(&src, filetime::FileTime::from_system_time(old_time)).unwrap();
 
@@ -682,11 +819,13 @@ mod tests {
 
         let src_metadata = fs::metadata(&src).unwrap();
         let dst_metadata = fs::metadata(&dst).unwrap();
-        
+
         // Timestamps should match (within a second tolerance for filesystem granularity)
         let src_time = src_metadata.modified().unwrap();
         let dst_time = dst_metadata.modified().unwrap();
-        let diff = src_time.duration_since(dst_time).unwrap_or(dst_time.duration_since(src_time).unwrap());
+        let diff = src_time
+            .duration_since(dst_time)
+            .unwrap_or(dst_time.duration_since(src_time).unwrap());
         assert!(diff < Duration::from_secs(2));
     }
 
@@ -695,7 +834,7 @@ mod tests {
         let dir = tempdir().unwrap();
         let src = dir.path().join("large.bin");
         let dst = dir.path().join("large_copy.bin");
-        
+
         // Create a 10 MB file
         let data = vec![0xAB; 10 * 1024 * 1024];
         fs::write(&src, &data).unwrap();
@@ -714,7 +853,7 @@ mod tests {
             preserve_times: false,
         };
         execute_copy_plan(&mut plan, opts, None, false, false, 3, None).unwrap();
-        
+
         assert!(dst.exists());
         assert_eq!(fs::metadata(&dst).unwrap().len(), 10 * 1024 * 1024);
     }
@@ -729,14 +868,24 @@ mod tests {
 
         // Create multiple source files
         for i in 0..10 {
-            fs::write(src_dir.join(format!("file{}.txt", i)), format!("content{}", i)).unwrap();
+            fs::write(
+                src_dir.join(format!("file{}.txt", i)),
+                format!("content{}", i),
+            )
+            .unwrap();
         }
 
         let mut plan = CopyPlan::new();
         for i in 0..10 {
             plan.ops.push(CopyOp {
-                src: src_dir.join(format!("file{}.txt", i)).to_string_lossy().into_owned(),
-                dst: dst_dir.join(format!("file{}.txt", i)).to_string_lossy().into_owned(),
+                src: src_dir
+                    .join(format!("file{}.txt", i))
+                    .to_string_lossy()
+                    .into_owned(),
+                dst: dst_dir
+                    .join(format!("file{}.txt", i))
+                    .to_string_lossy()
+                    .into_owned(),
                 op: "copy".into(),
                 done: false,
                 status: None,

@@ -1,6 +1,8 @@
+#[cfg(any(target_arch = "x86", target_arch = "x86_64"))]
+use crate::algorithms::MeowHashExpander;
 use crate::algorithms::{
-    Blake2bHasher, Blake2bpHasher, Blake3Hasher, K12Hasher, MeowHashExpander,
-    ParallelHash256Hasher, Shake256Hasher, TurboShake256Hasher, WyHashExpander, Xxh3Expander,
+    Blake2bHasher, Blake2bpHasher, Blake3Hasher, K12Hasher, ParallelHash256Hasher, Shake256Hasher,
+    TurboShake256Hasher, WyHashExpander, Xxh3Expander,
 };
 use crate::hash::HasherImpl;
 
@@ -15,12 +17,13 @@ pub enum Algorithm {
     ParallelHash256,
     Xxh3_1024,
     Wyhash1024,
+    #[cfg(any(target_arch = "x86", target_arch = "x86_64"))]
     Meowhash1024,
 }
 
 impl Algorithm {
     pub fn all() -> &'static [Algorithm] {
-        &[
+        static ALL: &[Algorithm] = &[
             Algorithm::Blake2b,
             Algorithm::Blake2bp,
             Algorithm::Blake3,
@@ -30,8 +33,14 @@ impl Algorithm {
             Algorithm::ParallelHash256,
             Algorithm::Xxh3_1024,
             Algorithm::Wyhash1024,
+            #[cfg(any(target_arch = "x86", target_arch = "x86_64"))]
             Algorithm::Meowhash1024,
-        ]
+        ];
+        #[cfg(any(target_arch = "x86", target_arch = "x86_64"))]
+        if !MeowHashExpander::host_supported() {
+            return &ALL[..ALL.len() - 1];
+        }
+        ALL
     }
 
     pub fn list() -> Vec<&'static str> {
@@ -53,6 +62,7 @@ impl Algorithm {
             Algorithm::ParallelHash256 => ParallelHash256Hasher::new_boxed(),
             Algorithm::Xxh3_1024 => Xxh3Expander::new_boxed(),
             Algorithm::Wyhash1024 => WyHashExpander::new_boxed(),
+            #[cfg(any(target_arch = "x86", target_arch = "x86_64"))]
             Algorithm::Meowhash1024 => MeowHashExpander::new_boxed(),
         }
     }
@@ -68,6 +78,7 @@ impl Algorithm {
             Algorithm::ParallelHash256 => "parallelhash256",
             Algorithm::Xxh3_1024 => "xxh3-1024",
             Algorithm::Wyhash1024 => "wyhash-1024",
+            #[cfg(any(target_arch = "x86", target_arch = "x86_64"))]
             Algorithm::Meowhash1024 => "meowhash-1024",
         }
     }
@@ -83,7 +94,9 @@ impl Algorithm {
             | Algorithm::Xxh3_1024
             | Algorithm::Wyhash1024 => true,
             // The remaining algorithms are fixed-output
-            Algorithm::Blake2b | Algorithm::Blake2bp | Algorithm::Meowhash1024 => false,
+            Algorithm::Blake2b | Algorithm::Blake2bp => false,
+            #[cfg(any(target_arch = "x86", target_arch = "x86_64"))]
+            Algorithm::Meowhash1024 => false,
         }
     }
 }
@@ -101,7 +114,10 @@ impl std::str::FromStr for Algorithm {
             "parallelhash" | "parallelhash256" => Ok(Algorithm::ParallelHash256),
             "xxh3" | "xxh3-1024" => Ok(Algorithm::Xxh3_1024),
             "wyhash" | "wyhash-1024" => Ok(Algorithm::Wyhash1024),
-            "meowhash" | "meowhash-1024" => Ok(Algorithm::Meowhash1024),
+            #[cfg(any(target_arch = "x86", target_arch = "x86_64"))]
+            "meowhash" | "meowhash-1024" if MeowHashExpander::host_supported() => {
+                Ok(Algorithm::Meowhash1024)
+            }
             _ => Err(()),
         }
     }

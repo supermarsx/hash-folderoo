@@ -1,46 +1,138 @@
 use anyhow::{Context, Result};
 use serde::{Deserialize, Serialize};
-use std::fs::{self, OpenOptions};
+use std::fs;
 use std::io::Write;
-use std::path::Path;
+use std::path::{Component, Path, PathBuf};
 
-/// Atomically write bytes to `path`.
-/// Writes to a temporary file in the same directory and then renames it into place.
-pub fn atomic_write(path: &Path, data: &[u8]) -> Result<()> {
-    if let Some(parent) = path.parent() {
-        fs::create_dir_all(parent)
-            .with_context(|| format!("failed to create parent dir {:?}", parent))?;
-    }
-
-    let file_name = path
-        .file_name()
-        .and_then(|s| s.to_str())
-        .unwrap_or("tempfile");
-    // temp file hidden in same dir
-    let tmp_name = format!(".{}.tmp", file_name);
-    let tmp_path = path.with_file_name(tmp_name);
-
+/// Detect links and Windows junction/reparse points without following them.
+pub(crate) fn is_link(metadata: &fs::Metadata) -> bool {
+    #[cfg(windows)]
     {
-        let mut tmp = OpenOptions::new()
-            .create(true)
-            .write(true)
-            .truncate(true)
-            .open(&tmp_path)
-            .with_context(|| format!("open temp file {:?}", tmp_path))?;
-        tmp.write_all(data)
-            .with_context(|| format!("write to temp file {:?}", tmp_path))?;
-        tmp.sync_all()
-            .with_context(|| format!("sync temp file {:?}", tmp_path))?;
+        use std::os::windows::fs::MetadataExt;
+        const FILE_ATTRIBUTE_REPARSE_POINT: u32 = 0x400;
+        if metadata.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0 {
+            return true;
+        }
     }
+    metadata.file_type().is_symlink()
+}
 
-    // On Windows rename fails if target exists — remove first if present
-    if path.exists() {
-        fs::remove_file(path).with_context(|| format!("remove existing target file {:?}", path))?;
+/// Return the same path as an absolute, lexically clean path without following links.
+pub(crate) fn absolute_path(path: &Path) -> Result<PathBuf> {
+    let path = if path.is_absolute() {
+        path.to_path_buf()
+    } else {
+        std::env::current_dir()?.join(path)
+    };
+    anyhow::ensure!(
+        path.is_absolute(),
+        "expected absolute path: {}",
+        path.display()
+    );
+    anyhow::ensure!(
+        !path.components().any(|c| matches!(c, Component::ParentDir)),
+        "parent traversal is not supported: {}",
+        path.display()
+    );
+    Ok(path.components().collect())
+}
+
+/// Check every existing component. Missing descendants are allowed for output paths.
+pub(crate) fn reject_link_components(path: &Path) -> Result<()> {
+    for component in path.ancestors() {
+        if component.as_os_str().is_empty() {
+            continue;
+        }
+        match fs::symlink_metadata(component) {
+            Ok(meta) => anyhow::ensure!(
+                !is_link(&meta),
+                "link or reparse point: {}",
+                component.display()
+            ),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+            Err(e) => return Err(e).with_context(|| format!("inspect {}", component.display())),
+        }
     }
+    Ok(())
+}
 
-    fs::rename(&tmp_path, path)
-        .with_context(|| format!("rename temp file {:?} -> {:?}", tmp_path, path))?;
+/// Resolve an explicitly selected root after checking that the root itself is not a link.
+pub(crate) fn checked_directory(path: &Path) -> Result<PathBuf> {
+    let path = absolute_path(path)?;
+    let meta = fs::symlink_metadata(&path)
+        .with_context(|| format!("inspect directory {}", path.display()))?;
+    anyhow::ensure!(
+        meta.is_dir() && !is_link(&meta),
+        "expected a real directory: {}",
+        path.display()
+    );
+    Ok(path.canonicalize()?)
+}
 
+/// A relative descendant, never a root, parent traversal, Windows device or stream name.
+pub(crate) fn relative_file_path(path: &Path) -> Result<PathBuf> {
+    let mut relative = PathBuf::new();
+    for component in path.components() {
+        let Component::Normal(name) = component else {
+            anyhow::bail!("expected a relative file path: {}", path.display());
+        };
+        #[cfg(windows)]
+        {
+            let value = name.to_string_lossy();
+            let base = value.split('.').next().unwrap_or("").to_ascii_uppercase();
+            let device = matches!(base.as_str(), "CON" | "NUL" | "PRN" | "AUX")
+                || ["COM", "LPT"].iter().any(|prefix| {
+                    base.strip_prefix(prefix).is_some_and(|suffix| {
+                        matches!(
+                            suffix,
+                            "0" | "1"
+                                | "2"
+                                | "3"
+                                | "4"
+                                | "5"
+                                | "6"
+                                | "7"
+                                | "8"
+                                | "9"
+                                | "¹"
+                                | "²"
+                                | "³"
+                        )
+                    })
+                });
+            anyhow::ensure!(
+                !device
+                    && !value.ends_with(['.', ' '])
+                    && !value
+                        .chars()
+                        .any(|c| matches!(c, ':' | '*' | '?' | '"' | '<' | '>' | '|')
+                            || c.is_control()),
+                "unsupported Windows path component: {}",
+                value
+            );
+        }
+        relative.push(name);
+    }
+    anyhow::ensure!(!relative.as_os_str().is_empty(), "expected a file path");
+    Ok(relative)
+}
+
+/// Atomically replace bytes at `path`, without truncating a caller-owned temporary file.
+pub fn atomic_write(path: &Path, data: &[u8]) -> Result<()> {
+    let path = absolute_path(path)?;
+    let basename = path.file_name().context("output path has no filename")?;
+    let parent = path.parent().context("output path has no parent")?;
+    fs::create_dir_all(parent)
+        .with_context(|| format!("create output directory {}", parent.display()))?;
+    let parent = parent.canonicalize()?;
+    let path = parent.join(basename);
+    reject_link_components(&path)?;
+    let mut tmp = tempfile::NamedTempFile::new_in(&parent)?;
+    tmp.write_all(data)?;
+    tmp.as_file().sync_all()?;
+    reject_link_components(&path)?;
+    tmp.persist(&path)
+        .with_context(|| format!("replace {}", path.display()))?;
     Ok(())
 }
 

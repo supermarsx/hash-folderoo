@@ -1,5 +1,5 @@
 use std::fs;
-use std::io::Cursor;
+use std::io::{self, Read};
 use std::path::Path;
 use std::time::{Instant, SystemTime, UNIX_EPOCH};
 
@@ -80,35 +80,42 @@ impl Default for BenchmarkReport {
     }
 }
 
-/// Run a benchmark for `algorithm` over a buffer of `size_mb` megabytes.
-/// If `size_mb` is 0 a sensible default (64 MB) is used.
-/// If `algorithm == "all"` each available algorithm will be benchmarked.
+const MIB: usize = 1024 * 1024;
+
+/// Run a benchmark on generated data. "all" produces one real measurement per adapter.
 pub fn run_benchmark(algorithm: &str, size_mb: usize) -> Result<()> {
-    let (_alg_name, _size_mb, _secs, _throughput) = run_benchmark_report(algorithm, size_mb)?;
+    let size_mb = if size_mb == 0 { 64 } else { size_mb };
+    let bytes = size_mb
+        .checked_mul(MIB)
+        .ok_or_else(|| anyhow::anyhow!("size overflow"))?;
+    run_benchmark_bytes(algorithm, bytes)
+}
+
+pub fn run_benchmark_bytes(algorithm: &str, bytes: usize) -> Result<()> {
+    if algorithm.eq_ignore_ascii_case("all") {
+        for implementation in Algorithm::all() {
+            benchmark_bytes(implementation.name(), bytes)?;
+        }
+    } else {
+        benchmark_bytes(algorithm, bytes)?;
+    }
     Ok(())
 }
 
-/// Run benchmark and return a structured BenchmarkResult
+/// Run benchmark and return a structured BenchmarkResult for a single adapter.
 pub fn run_benchmark_structured(algorithm: &str, size_mb: usize) -> Result<BenchmarkResult> {
     let size_mb = if size_mb == 0 { 64 } else { size_mb };
-    let buf_size = size_mb
-        .checked_mul(1024 * 1024)
+    let bytes = size_mb
+        .checked_mul(MIB)
         .ok_or_else(|| anyhow::anyhow!("size overflow"))?;
+    benchmark_bytes(algorithm, bytes)
+}
 
-    let buf = vec![0u8; buf_size];
-
-    if algorithm.eq_ignore_ascii_case("all") {
-        return Ok(BenchmarkResult {
-            algorithm: "all".to_string(),
-            size_mb,
-            time_s: 0.0,
-            throughput_mb_s: 0.0,
-            timestamp_unix: SystemTime::now().duration_since(UNIX_EPOCH)?.as_secs(),
-            output_len: None,
-            is_cryptographic: None,
-        });
-    }
-
+fn benchmark_bytes(algorithm: &str, buf_size: usize) -> Result<BenchmarkResult> {
+    anyhow::ensure!(
+        (1..=256 * MIB).contains(&buf_size),
+        "benchmark size must be 1 byte to 256 MiB"
+    );
     let alg_enum = match Algorithm::from_name(algorithm) {
         Some(a) => a,
         None => {
@@ -120,7 +127,7 @@ pub fn run_benchmark_structured(algorithm: &str, size_mb: usize) -> Result<Bench
     let info = hasher.info();
     let out_len = info.output_len_default;
 
-    let mut reader = Cursor::new(&buf);
+    let mut reader = io::repeat(0).take(buf_size as u64);
 
     let start = Instant::now();
     hasher.update_reader(&mut reader)?;
@@ -128,20 +135,17 @@ pub fn run_benchmark_structured(algorithm: &str, size_mb: usize) -> Result<Bench
     let elapsed = start.elapsed();
     let secs = elapsed.as_secs_f64().max(1e-9);
 
-    let mb = (buf_size as f64) / (1024.0 * 1024.0);
+    let mb = (buf_size as f64) / MIB as f64;
     let throughput = mb / secs;
 
     println!(
-        "algorithm: {:<10} size: {:>4} MB  time: {:>8.3} s  throughput: {:>8.2} MB/s",
-        info.name,
-        size_mb,
-        secs,
-        throughput
+        "algorithm: {:<10} size: {} bytes  time: {:>8.3} s  throughput: {:>8.2} MiB/s",
+        info.name, buf_size, secs, throughput
     );
 
     Ok(BenchmarkResult {
         algorithm: info.name.to_string(),
-        size_mb,
+        size_mb: buf_size / MIB,
         time_s: secs,
         throughput_mb_s: throughput,
         timestamp_unix: SystemTime::now().duration_since(UNIX_EPOCH)?.as_secs(),
@@ -173,16 +177,20 @@ pub fn run_benchmark_and_save(algorithm: &str, size_mb: usize, out_path: &Path) 
 /// Run benchmarks for all algorithms and save to a report file
 pub fn run_all_benchmarks_and_save(size_mb: usize, out_path: &Path) -> Result<()> {
     let mut report = BenchmarkReport::new();
-    
+
     for alg in Algorithm::all() {
         match run_benchmark_structured(alg.name(), size_mb) {
             Ok(result) => report.add_result(result),
             Err(e) => eprintln!("Benchmark failed for {}: {}", alg.name(), e),
         }
     }
-    
+
     report.save(out_path)?;
-    println!("Saved benchmark report with {} results to {}", report.results.len(), out_path.display());
+    println!(
+        "Saved benchmark report with {} results to {}",
+        report.results.len(),
+        out_path.display()
+    );
     Ok(())
 }
 
@@ -205,7 +213,7 @@ mod tests {
 
         let json = serde_json::to_string(&result).unwrap();
         let deserialized: BenchmarkResult = serde_json::from_str(&json).unwrap();
-        
+
         assert_eq!(deserialized.algorithm, "blake3");
         assert_eq!(deserialized.size_mb, 64);
     }
@@ -250,7 +258,7 @@ mod tests {
         };
 
         BenchmarkReport::append_to_file(&report_path, result1).unwrap();
-        
+
         let result2 = BenchmarkResult {
             algorithm: "shake256".to_string(),
             size_mb: 64,
@@ -272,7 +280,7 @@ mod tests {
     #[test]
     fn run_benchmark_structured_blake3() {
         let result = run_benchmark_structured("blake3", 1).unwrap();
-        
+
         assert_eq!(result.algorithm, "blake3");
         assert_eq!(result.size_mb, 1);
         assert!(result.time_s > 0.0);
@@ -287,7 +295,7 @@ mod tests {
         let report_path = dir.path().join("saved_bench.json");
 
         run_benchmark_and_save("blake3", 1, &report_path).unwrap();
-        
+
         assert!(report_path.exists());
         let report = BenchmarkReport::load(&report_path).unwrap();
         assert_eq!(report.results.len(), 1);
@@ -300,13 +308,20 @@ mod tests {
         let report_path = dir.path().join("all_bench.json");
 
         run_all_benchmarks_and_save(1, &report_path).unwrap();
-        
+
         assert!(report_path.exists());
         let report = BenchmarkReport::load(&report_path).unwrap();
-        assert!(report.results.len() >= 3, "Should have multiple algorithm results");
-        
+        assert!(
+            report.results.len() >= 3,
+            "Should have multiple algorithm results"
+        );
+
         // Check that we have different algorithms
-        let algs: Vec<_> = report.results.iter().map(|r| r.algorithm.as_str()).collect();
+        let algs: Vec<_> = report
+            .results
+            .iter()
+            .map(|r| r.algorithm.as_str())
+            .collect();
         assert!(algs.contains(&"blake3"));
     }
 }

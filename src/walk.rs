@@ -45,28 +45,31 @@ impl WalkStream {
 }
 
 impl Iterator for WalkStream {
-    type Item = PathBuf;
+    type Item = Result<PathBuf>;
 
     fn next(&mut self) -> Option<Self::Item> {
-        for entry in self.walker.by_ref() {
-            match entry {
-                Ok(e) => {
-                    if !e.file_type().is_file() {
-                        continue;
-                    }
-                    let path = e.into_path();
-                    let rel = path.strip_prefix(&self.root).unwrap_or(&path);
-                    if let Some(gs) = &self.globset {
-                        if gs.is_match(rel) {
-                            continue;
-                        }
-                    }
-                    return Some(path);
+        loop {
+            let entry = match self.walker.next()? {
+                Ok(entry) => entry,
+                Err(error) => return Some(Err(error).context("walk directory")),
+            };
+            let path = entry.path();
+            let relative = path.strip_prefix(&self.root).unwrap_or(path);
+            if !relative.as_os_str().is_empty()
+                && self
+                    .globset
+                    .as_ref()
+                    .is_some_and(|set| set.is_match(relative))
+            {
+                if entry.file_type().is_dir() {
+                    self.walker.skip_current_dir();
                 }
-                Err(_) => continue,
+                continue;
+            }
+            if entry.file_type().is_file() {
+                return Some(Ok(entry.into_path()));
             }
         }
-        None
     }
 }
 
@@ -83,7 +86,7 @@ pub fn walk_directory<P: AsRef<Path>>(
     follow_symlinks: bool,
 ) -> Result<Vec<PathBuf>> {
     let stream = walk_directory_stream(root, exclusions, max_depth, follow_symlinks)?;
-    Ok(stream.collect())
+    stream.collect()
 }
 
 pub fn walk_directory_stream<P: AsRef<Path>>(
@@ -93,6 +96,11 @@ pub fn walk_directory_stream<P: AsRef<Path>>(
     follow_symlinks: bool,
 ) -> Result<WalkStream> {
     let root_buf = root.as_ref().to_path_buf();
+    anyhow::ensure!(
+        root_buf.is_dir(),
+        "expected a directory: {}",
+        root_buf.display()
+    );
     WalkStream::new(root_buf, exclusions, max_depth, follow_symlinks)
 }
 

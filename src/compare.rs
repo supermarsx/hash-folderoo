@@ -88,15 +88,20 @@ pub fn get_map_from_input(input: &str, algorithm: Algorithm) -> Result<Vec<io::M
         let worker = move |path_buf: PathBuf,
                            buffer_pool: Arc<crate::memory::BufferPool>|
               -> anyhow::Result<()> {
-            if !path_buf.is_file() {
-                return Ok(());
-            }
-            let rel = path_buf.to_string_lossy().into_owned();
-            let metadata = path_buf.metadata().ok();
-            let size = metadata.as_ref().map(|m| m.len()).unwrap_or(0);
+            let rel = path_buf
+                .to_str()
+                .context("map path must be UTF-8")?
+                .to_owned();
+            let metadata = path_buf.metadata()?;
+            anyhow::ensure!(
+                metadata.is_file(),
+                "file changed while scanning: {}",
+                path_buf.display()
+            );
+            let size = metadata.len();
             let mtime = metadata
-                .as_ref()
-                .and_then(|m| m.modified().ok())
+                .modified()
+                .ok()
                 .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
                 .map(|dur| dur.as_secs() as i64);
             let mut hasher = alg_for_worker.create();
@@ -125,6 +130,116 @@ pub fn get_map_from_input(input: &str, algorithm: Algorithm) -> Result<Vec<io::M
     anyhow::bail!("input path does not exist: {}", input);
 }
 
+/// Load inputs into a common relative namespace and retain format provenance.
+pub fn compare_inputs(
+    source: &Path,
+    target: &Path,
+    algorithm: Algorithm,
+) -> Result<(ComparisonReport, Option<PathBuf>, Option<PathBuf>)> {
+    let source = comparable_input(source, algorithm)?;
+    let target = comparable_input(target, algorithm)?;
+    if let (Some(a), Some(b)) = (&source.algorithm, &target.algorithm) {
+        anyhow::ensure!(
+            a == b,
+            "map algorithms or output lengths differ: {:?} vs {:?}",
+            a,
+            b
+        );
+    }
+    Ok((
+        compare_maps(source.entries, target.entries),
+        source.root,
+        target.root,
+    ))
+}
+
+struct ComparableInput {
+    entries: Vec<io::MapEntry>,
+    root: Option<PathBuf>,
+    algorithm: Option<(String, usize)>,
+}
+
+fn comparable_input(path: &Path, algorithm: Algorithm) -> Result<ComparableInput> {
+    let (path, root, provenance) = if path.is_dir() {
+        let path = io::checked_directory(path)?;
+        let info = algorithm.create().info();
+        (
+            path.clone(),
+            Some(path),
+            Some((info.name, info.output_len_default)),
+        )
+    } else {
+        let path = io::absolute_path(path)?;
+        let mut root = None;
+        let mut provenance = None;
+        if path
+            .extension()
+            .and_then(|s| s.to_str())
+            .is_some_and(|s| s.eq_ignore_ascii_case("json"))
+        {
+            let value: serde_json::Value = serde_json::from_reader(std::fs::File::open(&path)?)?;
+            if let Some(raw) = value.get("root") {
+                let p = PathBuf::from(raw.as_str().context("map root must be a path string")?);
+                anyhow::ensure!(
+                    p.is_absolute(),
+                    "map root must be absolute: {}",
+                    p.display()
+                );
+                root = Some(io::absolute_path(&p)?);
+            }
+            if let Some(meta) = value.get("algorithm") {
+                let name = meta
+                    .get("name")
+                    .and_then(|v| v.as_str())
+                    .context("invalid map algorithm metadata")?;
+                let implementation = Algorithm::from_name(name).context("unknown map algorithm")?;
+                let info = implementation.create().info();
+                let len = match meta.pointer("/params/xof_length") {
+                    Some(v) => usize::try_from(v.as_u64().context("invalid map digest length")?)?,
+                    None => info.output_len_default,
+                };
+                anyhow::ensure!(len > 0, "map digest lengths cannot be zero");
+                provenance = Some((info.name, len));
+            }
+        }
+        (path, root, provenance)
+    };
+    let mut entries =
+        get_map_from_input(path.to_str().context("map path must be UTF-8")?, algorithm)?;
+    let mut seen = std::collections::HashSet::new();
+    for entry in &mut entries {
+        let input = Path::new(&entry.path);
+        let relative = match root.as_deref() {
+            Some(root) if input.is_absolute() => input
+                .strip_prefix(root)
+                .with_context(|| format!("entry lies outside the map root: {}", input.display()))?,
+            _ => input,
+        };
+        // Unrooted legacy maps can still be compared, but never drive copy execution.
+        let normalized = if root.is_none() && input.is_absolute() {
+            io::absolute_path(input)?
+        } else {
+            io::relative_file_path(relative)?
+        };
+        let key = normalized.to_str().context("map entry must be UTF-8")?;
+        entry.path = if cfg!(windows) {
+            key.replace('\\', "/")
+        } else {
+            key.to_owned()
+        };
+        anyhow::ensure!(
+            seen.insert(entry.path.clone()),
+            "duplicate map entry: {}",
+            entry.path
+        );
+    }
+    Ok(ComparableInput {
+        entries,
+        root,
+        algorithm: provenance,
+    })
+}
+
 /// Compare two maps (source and target) and produce a ComparisonReport.
 ///
 /// Rules:
@@ -134,86 +249,42 @@ pub fn get_map_from_input(input: &str, algorithm: Algorithm) -> Result<Vec<io::M
 /// - Missing: entry present in source but its hash not present in target and path not present
 /// - New: entry present in target but its hash not present in source and path not present
 pub fn compare_maps(source: Vec<io::MapEntry>, target: Vec<io::MapEntry>) -> ComparisonReport {
-    use std::collections::HashMap;
+    use std::collections::{BTreeMap, HashMap, VecDeque};
 
     let mut report = ComparisonReport::new();
+    let source: BTreeMap<_, _> = source.into_iter().map(|e| (e.path.clone(), e)).collect();
+    let mut target: BTreeMap<_, _> = target.into_iter().map(|e| (e.path.clone(), e)).collect();
+    let mut unmatched_source = Vec::new();
 
-    let mut src_by_path: HashMap<String, io::MapEntry> = HashMap::new();
-    let mut tgt_by_path: HashMap<String, io::MapEntry> = HashMap::new();
-    let mut src_by_hash: HashMap<String, Vec<io::MapEntry>> = HashMap::new();
-    let mut tgt_by_hash: HashMap<String, Vec<io::MapEntry>> = HashMap::new();
-
-    for e in source.into_iter() {
-        src_by_path.insert(e.path.clone(), e.clone());
-        src_by_hash.entry(e.hash.clone()).or_default().push(e);
-    }
-    for e in target.into_iter() {
-        tgt_by_path.insert(e.path.clone(), e.clone());
-        tgt_by_hash.entry(e.hash.clone()).or_default().push(e);
-    }
-
-    // Track which target paths have been accounted for (to avoid double counting as new)
-    let mut accounted_target_paths: std::collections::HashSet<String> =
-        std::collections::HashSet::new();
-
-    // Process source entries
-    for (path, src_entry) in &src_by_path {
-        if let Some(tgt_entry) = tgt_by_path.get(path) {
-            if src_entry.hash == tgt_entry.hash {
-                report.identical.push(src_entry.clone());
-                accounted_target_paths.insert(tgt_entry.path.clone());
+    // Claim all same-path matches first, even if a duplicate hash could be a move.
+    for (path, entry) in source {
+        if let Some(other) = target.remove(&path) {
+            if entry.hash == other.hash && entry.size == other.size {
+                report.identical.push(entry);
             } else {
-                report.changed.push((src_entry.clone(), tgt_entry.clone()));
-                accounted_target_paths.insert(tgt_entry.path.clone());
+                report.changed.push((entry, other));
             }
-            continue;
+        } else {
+            unmatched_source.push(entry);
         }
-
-        // No same path in target. If same hash exists somewhere in target -> moved
-        if let Some(tgts) = tgt_by_hash.get(&src_entry.hash) {
-            // choose the first matching target entry that hasn't been accounted for yet if possible
-            let mut chosen: Option<io::MapEntry> = None;
-            for te in tgts {
-                if !accounted_target_paths.contains(&te.path) {
-                    chosen = Some(te.clone());
-                    break;
-                }
-            }
-            if chosen.is_none() {
-                chosen = tgts.first().cloned();
-            }
-            if let Some(te) = chosen {
-                // Only mark as moved if paths differ
-                if te.path != src_entry.path {
-                    report.moved.push((src_entry.clone(), te.clone()));
-                    accounted_target_paths.insert(te.path.clone());
-                    continue;
-                }
-            }
-        }
-
-        // Otherwise it's missing in target
-        report.missing.push(src_entry.clone());
     }
 
-    // Process target entries to find new files that weren't matched above
-    for (path, tgt_entry) in &tgt_by_path {
-        if accounted_target_paths.contains(path) {
-            continue;
-        }
-
-        // If target hash exists in source_by_hash then it was already handled as moved (but maybe not accounted)
-        if let Some(_srcs) = src_by_hash.get(&tgt_entry.hash) {
-            // If none of the source paths matched this target path, consider it moved and add pair(s)
-            // We skip adding moved here to avoid duplicating; the moved pairs were added when iterating source.
-            accounted_target_paths.insert(tgt_entry.path.clone());
-            continue;
-        }
-
-        // Not present in source => new
-        report.new.push(tgt_entry.clone());
-        accounted_target_paths.insert(tgt_entry.path.clone());
+    let mut by_content: HashMap<(String, u64), VecDeque<io::MapEntry>> = HashMap::new();
+    for (_, entry) in target {
+        by_content
+            .entry((entry.hash.clone(), entry.size))
+            .or_default()
+            .push_back(entry);
     }
+    for entry in unmatched_source {
+        let key = (entry.hash.clone(), entry.size);
+        match by_content.get_mut(&key).and_then(VecDeque::pop_front) {
+            Some(other) => report.moved.push((entry, other)),
+            None => report.missing.push(entry),
+        }
+    }
+    report.new.extend(by_content.into_values().flatten());
+    report.new.sort_unstable_by(|a, b| a.path.cmp(&b.path));
 
     report
 }

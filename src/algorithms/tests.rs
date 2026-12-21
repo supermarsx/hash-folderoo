@@ -1,7 +1,9 @@
 use crate::algorithms::{
-    Algorithm, Blake2bHasher, Blake2bpHasher, Blake3Hasher, K12Hasher, MeowHashExpander,
+    Algorithm, Blake2bHasher, Blake2bpHasher, Blake3Hasher, K12Hasher,
     ParallelHash256Hasher, Shake256Hasher, TurboShake256Hasher, WyHashExpander, Xxh3Expander,
 };
+#[cfg(any(target_arch = "x86", target_arch = "x86_64"))]
+use crate::algorithms::MeowHashExpander;
 use crate::hash::{expand_digest, HasherImpl};
 use std::io::Read;
 
@@ -265,8 +267,12 @@ mod tests {
         }
     }
 
+    #[cfg(any(target_arch = "x86", target_arch = "x86_64"))]
     #[test]
     fn meowhash_expander_matches_reference() {
+        if !MeowHashExpander::host_supported() {
+            return;
+        }
         let inputs: &[&[u8]] = &[b"", b"hello", b"The quick brown fox"];
         for &inp in inputs {
             let mut h = MeowHashExpander::new();
@@ -284,8 +290,12 @@ mod tests {
         }
     }
 
+    #[cfg(any(target_arch = "x86", target_arch = "x86_64"))]
     #[test]
     fn meowhash_different_inputs_produce_different_hashes() {
+        if !MeowHashExpander::host_supported() {
+            return;
+        }
         let mut h1 = MeowHashExpander::new();
         h1.update(b"hello");
         let hash1 = h1.finalize_hex(128);
@@ -297,8 +307,12 @@ mod tests {
         assert_ne!(hash1, hash2, "different inputs should produce different hashes");
     }
 
+    #[cfg(any(target_arch = "x86", target_arch = "x86_64"))]
     #[test]
     fn meowhash_expansion_beyond_native() {
+        if !MeowHashExpander::host_supported() {
+            return;
+        }
         // MeowHash native output is 128 bytes; test expansion to 160 bytes
         let mut h = MeowHashExpander::new();
         h.update(b"test expansion");
@@ -312,8 +326,12 @@ mod tests {
         assert_eq!(got, got2);
     }
 
+    #[cfg(any(target_arch = "x86", target_arch = "x86_64"))]
     #[test]
     fn meowhash_small_output() {
+        if !MeowHashExpander::host_supported() {
+            return;
+        }
         let mut h = MeowHashExpander::new();
         h.update(b"small");
         let got = h.finalize_hex(16);

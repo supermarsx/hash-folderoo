@@ -1,6 +1,5 @@
 use anyhow::Result;
 use globset::{Glob, GlobSet};
-use log::warn;
 use std::fs;
 use std::io::Write;
 use std::path::Path;
@@ -19,14 +18,7 @@ pub fn remove_empty_directories(
     git_diff_context: usize,
     git_diff_output: Option<&Path>,
 ) -> Result<()> {
-    if !path.exists() {
-        warn!("Path {} does not exist, nothing to do", path.display());
-        return Ok(());
-    }
-    if path.is_file() {
-        warn!("Path {} is a file, nothing to do", path.display());
-        return Ok(());
-    }
+    let root = crate::io::checked_directory(path)?;
 
     let globset = if excludes.is_empty() {
         None
@@ -38,8 +30,8 @@ pub fn remove_empty_directories(
         Some(builder.build()?)
     };
 
-    let root = path.to_path_buf();
-    let min_allowed = min_depth.unwrap_or(0);
+    // The scan root is an anchor, never itself a cleanup target.
+    let min_allowed = min_depth.unwrap_or(1).max(1);
 
     #[allow(clippy::too_many_arguments, clippy::only_used_in_recursion)]
     fn helper(
@@ -54,11 +46,17 @@ pub fn remove_empty_directories(
         min_allowed: usize,
         excludes: &Option<GlobSet>,
     ) -> Result<bool> {
+        let rel = p.strip_prefix(root)?;
+        if depth > 0 && excludes.as_ref().is_some_and(|gs| gs.is_match(rel)) {
+            return Ok(false);
+        }
+
         let mut is_empty = true;
         for entry in fs::read_dir(p)? {
             let e = entry?;
             let pth = e.path();
-            if pth.is_dir() {
+            let metadata = fs::symlink_metadata(&pth)?;
+            if metadata.is_dir() && !crate::io::is_link(&metadata) {
                 let child_empty = helper(
                     &pth,
                     dry_run,
@@ -79,13 +77,7 @@ pub fn remove_empty_directories(
             }
         }
 
-        let rel = p.strip_prefix(root).unwrap_or(Path::new(""));
-        let excluded = excludes
-            .as_ref()
-            .map(|gs| gs.is_match(rel))
-            .unwrap_or(false);
-
-        if is_empty && !excluded && depth >= min_allowed {
+        if is_empty && depth >= min_allowed {
             if dry_run {
                 if git_diff {
                     let diff = crate::diff::format_remove_dir_diff(p);
@@ -132,20 +124,19 @@ pub fn remove_empty_directories(
                 } else {
                     println!("Removing empty directory: {}", p.display());
                 }
+                crate::io::reject_link_components(p)?;
                 fs::remove_dir(p)?;
             }
             return Ok(true);
         }
 
-        if excluded {
-            return Ok(false);
-        }
-        Ok(is_empty)
+        // An empty directory that remains due to depth still occupies its parent.
+        Ok(false)
     }
 
     // start recursion
     helper(
-        path,
+        &root,
         dry_run,
         git_diff,
         git_diff_body,

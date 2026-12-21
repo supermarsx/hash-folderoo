@@ -2,9 +2,8 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 use anyhow::{Context, Result};
-use crossbeam_channel::unbounded;
+use crossbeam_channel::bounded;
 use indicatif::{ProgressBar, ProgressStyle};
-use rayon::ThreadPoolBuilder;
 
 use crate::memory::{recommend_config, BufferPool, MemoryMode};
 use crate::walk;
@@ -79,7 +78,7 @@ impl Pipeline {
 
         let mut streaming_iter: Option<walk::WalkStream> = None;
         let (files, total_files) = if plan.prefetch_listing {
-            let collected: Vec<PathBuf> = walker_stream.collect();
+            let collected: Vec<PathBuf> = walker_stream.collect::<Result<_>>()?;
             let total = collected.len() as u64;
             (Some(collected), total)
         } else {
@@ -107,77 +106,70 @@ impl Pipeline {
             ProgressBar::hidden()
         };
 
-        // Channel to feed file paths to workers
-        let (tx, rx) = unbounded::<PathBuf>();
-
-        // Producer: send all file paths then close the channel
-        if let Some(files) = files {
-            let tx = tx.clone();
-            std::thread::spawn(move || {
-                for f in files {
-                    if tx.send(f).is_err() {
-                        break;
-                    }
-                }
-            });
-        } else if let Some(stream) = streaming_iter.take() {
-            let tx = tx.clone();
-            std::thread::spawn(move || {
-                for f in stream {
-                    if tx.send(f).is_err() {
-                        break;
-                    }
-                }
-            });
-        }
-
-        // Drop the original sender so the channel is closed once the producer finishes.
-        drop(tx);
-
-        // Wrap worker in Arc so it can be cloned into threads
-        let worker = Arc::new(worker);
-
-        // Build rayon thread pool with configured number of threads
-        let pool = ThreadPoolBuilder::new()
-            .num_threads(threads)
-            .thread_name(|i| format!("hash-worker-{}", i))
-            .build()
-            .context("build rayon thread pool")?;
-
-        // Start workers inside the rayon pool
-        pool.install(|| {
-            // spawn worker tasks equal to the number of threads
-            let mut handles = Vec::with_capacity(threads);
-            for _ in 0..threads {
+        let count = std::thread::scope(|scope| -> Result<usize> {
+            // Path production cannot outrun consumers indefinitely in streaming modes.
+            let (tx, rx) = bounded::<PathBuf>(threads.saturating_mul(2));
+            let mut workers = Vec::with_capacity(threads);
+            for count in 0..threads {
                 let rx = rx.clone();
-                let worker = worker.clone();
-                let pool_clone = buffer_pool.clone();
+                let buffer_pool = buffer_pool.clone();
                 let pb = pb.clone();
-                // Each rayon task loops over the shared receiver
-                handles.push(std::thread::spawn(move || {
-                    // Iterate until channel closes
-                    for path in rx.iter() {
-                        // Enforce soft backpressure: if allocated buffers exceed budget, yield briefly
-                        if pool_clone.allocated_buffers() > pool_clone.max_buffers() {
-                            std::thread::sleep(std::time::Duration::from_millis(5));
+                let worker = &worker;
+                workers.push(
+                    std::thread::Builder::new()
+                        .name(format!("hash-worker-{count}"))
+                        .spawn_scoped(scope, move || -> Result<usize> {
+                            let mut processed = 0;
+                            for path in rx.iter() {
+                                worker(path, buffer_pool.clone())?;
+                                processed += 1;
+                                pb.inc(1);
+                            }
+                            Ok(processed)
+                        })?,
+                );
+            }
+            drop(rx);
+            let producer = scope.spawn(move || -> Result<()> {
+                if let Some(files) = files {
+                    for path in files {
+                        if tx.send(path).is_err() {
+                            break;
                         }
-                        if let Err(e) = (worker)(path, pool_clone.clone()) {
-                            log::warn!("worker error: {:?}", e);
-                        }
-                        pb.inc(1);
                     }
-                }));
+                } else if let Some(stream) = streaming_iter.take() {
+                    for path in stream {
+                        if tx.send(path?).is_err() {
+                            break;
+                        }
+                    }
+                }
+                Ok(())
+            });
+            let mut processed = 0;
+            let mut first_error = None;
+            for worker in workers {
+                match worker.join() {
+                    Ok(Ok(count)) => processed += count,
+                    Ok(Err(err)) => {
+                        first_error.get_or_insert(err);
+                    }
+                    Err(_) => {
+                        first_error.get_or_insert_with(|| anyhow::anyhow!("hash worker panicked"));
+                    }
+                }
             }
-
-            // Wait for all spawned threads to finish
-            for h in handles {
-                let _ = h.join();
+            let produced = producer
+                .join()
+                .map_err(|_| anyhow::anyhow!("directory walker panicked"))?;
+            if let Some(error) = first_error {
+                return Err(error);
             }
-        });
-
+            produced?;
+            Ok(processed)
+        })?;
         pb.finish_with_message("done");
-
-        Ok(pb.position() as usize)
+        Ok(count)
     }
 }
 
@@ -259,7 +251,7 @@ mod tests {
 
         let pipeline = Pipeline::new(MemoryMode::Balanced);
         let excludes = vec!["exclude.txt".to_string()];
-        
+
         let processed = pipeline
             .run(&root, &excludes, None, false, true, |_path, _pool| Ok(()))
             .unwrap();
@@ -291,7 +283,11 @@ mod tests {
         create_dir_all(&root).unwrap();
         write(root.join("test.txt"), b"data").unwrap();
 
-        for mode in &[MemoryMode::Stream, MemoryMode::Balanced, MemoryMode::Booster] {
+        for mode in &[
+            MemoryMode::Stream,
+            MemoryMode::Balanced,
+            MemoryMode::Booster,
+        ] {
             let pipeline = Pipeline::new(*mode);
             let processed = pipeline
                 .run(&root, &[], None, false, true, |_path, _pool| Ok(()))
@@ -312,9 +308,7 @@ mod tests {
             Err(anyhow::anyhow!("Simulated error"))
         });
 
-        // Pipeline should propagate the error or handle gracefully
-        // The behavior may vary based on parallelism and error handling strategy
-        // assert!(result.is_err() || result.is_ok());
+        assert!(result.unwrap_err().to_string().contains("Simulated error"));
     }
 
     #[test]
@@ -323,7 +317,7 @@ mod tests {
         let root = dir.path().join("symlink_test");
         create_dir_all(&root).unwrap();
         write(root.join("real.txt"), b"real").unwrap();
-        
+
         // Try to create symlink (may fail on Windows without privileges)
         #[cfg(unix)]
         {
@@ -346,7 +340,11 @@ mod tests {
 
         // Create 100 files
         for i in 0..100 {
-            write(root.join(format!("file_{}.txt", i)), format!("content {}", i)).unwrap();
+            write(
+                root.join(format!("file_{}.txt", i)),
+                format!("content {}", i),
+            )
+            .unwrap();
         }
 
         let pipeline = Pipeline::new(MemoryMode::Booster);

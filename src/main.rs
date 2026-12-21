@@ -21,17 +21,27 @@ use hash_folderoo::memory::MemoryMode;
 use hash_folderoo::pipeline::Pipeline;
 use hash_folderoo::utils::setup_logging;
 
-fn format_entry_path(path: &Path, strip_prefix: Option<&Path>, root: &Path) -> String {
-    let logical = strip_prefix
-        .and_then(|prefix| path.strip_prefix(prefix).ok())
-        .or_else(|| path.strip_prefix(root).ok())
-        .unwrap_or(path);
-    logical
-        .components()
-        .collect::<PathBuf>()
-        .to_string_lossy()
-        .replace('\\', "/")
+fn format_entry_path(path: &Path, root: &Path) -> anyhow::Result<String> {
+    let relative = path.strip_prefix(root)?;
+    let normalized = relative.components().collect::<PathBuf>();
+    let path = normalized
+        .to_str()
+        .ok_or_else(|| anyhow::anyhow!("map path is not UTF-8: {}", normalized.display()))?;
+    Ok(if cfg!(windows) {
+        path.replace('\\', "/")
+    } else {
+        path.to_owned()
+    })
 }
+fn requested_algorithm(name: Option<&str>) -> anyhow::Result<Algorithm> {
+    match name {
+        Some(name) => {
+            Algorithm::from_name(name).ok_or_else(|| anyhow::anyhow!("unknown algorithm: {name}"))
+        }
+        None => Ok(Algorithm::Blake3),
+    }
+}
+
 fn print_algorithm_list() {
     println!("Available algorithms:\n");
     for alg in Algorithm::all() {
@@ -183,13 +193,7 @@ fn main() -> anyhow::Result<()> {
                 info!("Computing hashmap for {} using alg {}", path, alg);
             }
 
-            let alg_enum = match Algorithm::from_name(alg) {
-                Some(a) => a,
-                None => {
-                    warn!("Unknown algorithm {}, falling back to blake3", alg);
-                    Algorithm::Blake3
-                }
-            };
+            let alg_enum = requested_algorithm(Some(alg))?;
 
             // Probe to determine default out length
             let alg_info = alg_enum.create().info();
@@ -207,6 +211,10 @@ fn main() -> anyhow::Result<()> {
             }
             let default_out = alg_info.output_len_default;
             let out_len = xof_len.unwrap_or(default_out);
+            anyhow::ensure!(
+                (1..=4096).contains(&out_len),
+                "digest length must be between 1 and 4096 bytes"
+            );
 
             let exclude_set = build_exclude_set(&excludes)?;
 
@@ -239,23 +247,31 @@ fn main() -> anyhow::Result<()> {
             let alg_for_worker = alg_enum;
             let entries_clone = entries.clone();
             let scan_root = PathBuf::from(&path);
-            let canonical_root =
-                std::fs::canonicalize(&scan_root).unwrap_or_else(|_| scan_root.clone());
-            let strip_prefix_abs = strip_prefix.as_ref().map(|p| {
-                let candidate = if p.is_absolute() {
-                    p.clone()
-                } else {
-                    canonical_root.join(p)
-                };
-                std::fs::canonicalize(&candidate).unwrap_or(candidate)
-            });
+            let canonical_root = std::fs::canonicalize(&scan_root)?;
+            anyhow::ensure!(canonical_root.is_dir(), "hashmap requires a directory");
+            let scan_root = canonical_root.clone();
+            let map_root = match strip_prefix.as_deref() {
+                Some(prefix) => {
+                    let prefix = if prefix.is_absolute() {
+                        prefix.to_path_buf()
+                    } else {
+                        canonical_root.join(prefix)
+                    }
+                    .canonicalize()?;
+                    anyhow::ensure!(
+                        canonical_root.starts_with(&prefix),
+                        "--strip-prefix must be an ancestor of the scanned directory"
+                    );
+                    prefix
+                }
+                None => canonical_root,
+            };
 
             let exclude_set_clone = exclude_set.clone();
             let out_len_inner = out_len;
 
             let timings_clone = timings.clone();
-            let root_for_worker = canonical_root.clone();
-            let strip_for_worker = strip_prefix_abs.clone();
+            let root_for_worker = map_root.clone();
 
             let worker = move |path_buf: PathBuf,
                                buffer_pool: Arc<hash_folderoo::memory::BufferPool>|
@@ -267,30 +283,23 @@ fn main() -> anyhow::Result<()> {
                     }
                 }
 
-                // Only process files
-                if !path_buf.is_file() {
-                    return Ok(());
-                }
-
-                let rel =
-                    format_entry_path(&path_buf, strip_for_worker.as_deref(), &root_for_worker);
-
-                let metadata = path_buf.metadata().ok();
-                let size = metadata.as_ref().map(|m| m.len()).unwrap_or(0);
+                let rel = format_entry_path(&path_buf, &root_for_worker)?;
+                let metadata = path_buf.metadata()?;
+                anyhow::ensure!(
+                    metadata.is_file(),
+                    "file changed while scanning: {}",
+                    path_buf.display()
+                );
+                let size = metadata.len();
                 let mtime = metadata
-                    .as_ref()
-                    .and_then(|m| m.modified().ok())
+                    .modified()
+                    .ok()
                     .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
                     .map(|dur| dur.as_secs() as i64);
                 let mut hasher = alg_for_worker.create();
                 let start = Instant::now();
-                let hash = match hash_path_with_pool(hasher.as_mut(), &path_buf, &buffer_pool) {
-                    Ok(()) => hasher.finalize_hex(out_len_inner),
-                    Err(e) => {
-                        warn!("Failed hashing {}: {}", path_buf.display(), e);
-                        return Ok(());
-                    }
-                };
+                hash_path_with_pool(hasher.as_mut(), &path_buf, &buffer_pool)?;
+                let hash = hasher.finalize_hex(out_len_inner);
                 let elapsed = start.elapsed();
                 let me = io::MapEntry {
                     path: rel,
@@ -339,7 +348,10 @@ fn main() -> anyhow::Result<()> {
                 version: 1,
                 generated_by: "hash-folderoo",
                 timestamp: Utc::now().to_rfc3339(),
-                root: canonical_root.to_string_lossy().into_owned(),
+                root: map_root
+                    .to_str()
+                    .ok_or_else(|| anyhow::anyhow!("map root is not UTF-8"))?
+                    .to_owned(),
                 algorithm: AlgorithmMeta {
                     name: alg_info.name.clone(),
                     params: algorithm_params,
@@ -462,43 +474,14 @@ fn main() -> anyhow::Result<()> {
         Some(hash_folderoo::cli::Commands::Compare(args)) => {
             let source = args
                 .source
-                .as_ref()
-                .map(|p| p.to_string_lossy().into_owned())
+                .as_deref()
                 .ok_or_else(|| anyhow::anyhow!("--source is required"))?;
             let target = args
                 .target
-                .as_ref()
-                .map(|p| p.to_string_lossy().into_owned())
-                .ok_or_else(|| anyhow::anyhow!("--target is required"))?;
-
-            let compare_alg = args
-                .algorithm
                 .as_deref()
-                .and_then(Algorithm::from_name)
-                .unwrap_or_else(|| {
-                    if let Some(name) = args.algorithm.as_deref() {
-                        warn!(
-                            "Unknown algorithm {} for compare; falling back to blake3",
-                            name
-                        );
-                    }
-                    Algorithm::Blake3
-                });
-
-            if !args.format.as_deref().unwrap_or("json").is_empty() {
-                // noop; format will be used below
-            }
-
-            if args.output.is_some() {
-                // noop; output will be used below
-            }
-
-            let src_map = compare_mod::get_map_from_input(&source, compare_alg)
-                .map_err(|e| anyhow::anyhow!(e))?;
-            let tgt_map = compare_mod::get_map_from_input(&target, compare_alg)
-                .map_err(|e| anyhow::anyhow!(e))?;
-
-            let report = compare_mod::compare_maps(src_map, tgt_map);
+                .ok_or_else(|| anyhow::anyhow!("--target is required"))?;
+            let compare_alg = requested_algorithm(args.algorithm.as_deref())?;
+            let (report, _, _) = compare_mod::compare_inputs(source, target, compare_alg)?;
 
             let format = args.format.as_deref().unwrap_or("json");
             let out_path = args.output.as_deref();
@@ -507,19 +490,7 @@ fn main() -> anyhow::Result<()> {
         }
         Some(hash_folderoo::cli::Commands::Copydiff(args)) => {
             // Load plan from file if provided, otherwise generate by running a comparison
-            let copy_alg = args
-                .algorithm
-                .as_deref()
-                .and_then(Algorithm::from_name)
-                .unwrap_or_else(|| {
-                    if let Some(name) = args.algorithm.as_deref() {
-                        warn!(
-                            "Unknown algorithm {} for copydiff; falling back to blake3",
-                            name
-                        );
-                    }
-                    Algorithm::Blake3
-                });
+            let copy_alg = requested_algorithm(args.algorithm.as_deref())?;
             let mut plan = if let Some(p) = &args.plan {
                 // load JSON plan
                 let f = File::open(p)
@@ -529,69 +500,32 @@ fn main() -> anyhow::Result<()> {
                     .map_err(|e| anyhow::anyhow!("failed parsing plan {:?}: {}", p, e))?;
                 plan
             } else {
-                // require source and target to generate comparison-based plan
-                let source = args
-                    .source
-                    .as_ref()
-                    .map(|p| p.to_string_lossy().into_owned())
-                    .ok_or_else(|| {
-                        anyhow::anyhow!("--source is required when --plan is not provided")
-                    })?;
-                let target = args
-                    .target
-                    .as_ref()
-                    .map(|p| p.to_string_lossy().into_owned())
-                    .ok_or_else(|| {
-                        anyhow::anyhow!("--target is required when --plan is not provided")
-                    })?;
-
-                let src_map = compare_mod::get_map_from_input(&source, copy_alg)
-                    .map_err(|e| anyhow::anyhow!(e))?;
-                let tgt_map = compare_mod::get_map_from_input(&target, copy_alg)
-                    .map_err(|e| anyhow::anyhow!(e))?;
-                let report = compare_mod::compare_maps(src_map, tgt_map);
-
-                // If the provided source/target are directories, pass them as roots to help construct dst paths.
-                // Otherwise, try to extract the root from the JSON map metadata.
-                let source_root_buf: Option<PathBuf>;
-                let target_root_buf: Option<PathBuf>;
-
-                let src_path = args.source.as_ref().unwrap();
-                let tgt_path = args.target.as_ref().unwrap();
-
-                if src_path.exists() && src_path.is_dir() {
-                    source_root_buf = Some(src_path.to_path_buf());
-                } else if src_path.exists() && src_path.is_file() {
-                    source_root_buf = hash_folderoo::io::extract_root_from_json(src_path)
-                        .map(PathBuf::from);
-                } else {
-                    source_root_buf = None;
-                }
-
-                if tgt_path.exists() && tgt_path.is_dir() {
-                    target_root_buf = Some(tgt_path.to_path_buf());
-                } else if tgt_path.exists() && tgt_path.is_file() {
-                    target_root_buf = hash_folderoo::io::extract_root_from_json(tgt_path)
-                        .map(PathBuf::from);
-                } else {
-                    target_root_buf = None;
-                }
-
-                let source_root = source_root_buf.as_deref();
-                let target_root = target_root_buf.as_deref();
-
-                copy::generate_copy_plan(&report, source_root, target_root)
+                let source = args.source.as_deref().ok_or_else(|| {
+                    anyhow::anyhow!("--source is required when --plan is not provided")
+                })?;
+                let target = args.target.as_deref().ok_or_else(|| {
+                    anyhow::anyhow!("--target is required when --plan is not provided")
+                })?;
+                let (report, source_root, target_root) =
+                    compare_mod::compare_inputs(source, target, copy_alg)?;
+                copy::generate_rooted_copy_plan(
+                    &report,
+                    source_root.as_deref().ok_or_else(|| {
+                        anyhow::anyhow!("copy source requires a directory or a rooted JSON map")
+                    })?,
+                    target_root.as_deref().ok_or_else(|| {
+                        anyhow::anyhow!("copy target requires a directory or a rooted JSON map")
+                    })?,
+                )?
             };
 
+            if let Some(output) = args.save_plan.as_deref() {
+                copy::write_new_plan(output, &plan)?;
+            }
+
             if args.execute {
-                let conflict =
-                    copy::ConflictStrategy::from_name(&args.conflict).unwrap_or_else(|| {
-                        warn!(
-                            "Unknown conflict mode {}; defaulting to overwrite",
-                            args.conflict
-                        );
-                        copy::ConflictStrategy::Overwrite
-                    });
+                let conflict = copy::ConflictStrategy::from_name(&args.conflict)
+                    .ok_or_else(|| anyhow::anyhow!("invalid conflict strategy"))?;
                 let opts = copy::CopyOptions {
                     conflict,
                     preserve_times: args.preserve_times,
@@ -621,7 +555,7 @@ fn main() -> anyhow::Result<()> {
                     args.git_diff_body,
                     args.git_diff_context,
                     args.git_diff_output.as_deref(),
-                );
+                )?;
             }
         }
         Some(hash_folderoo::cli::Commands::Removempty(args)) => {
@@ -674,14 +608,8 @@ fn main() -> anyhow::Result<()> {
         }
         Some(hash_folderoo::cli::Commands::Benchmark(args)) => {
             let alg = args.algorithm.as_deref().unwrap_or("blake3");
-            // CLI `size` is in bytes; convert to MB for run_benchmark which accepts size_mb.
-            let size_bytes = args.size.unwrap_or(0);
-            let size_mb = if size_bytes == 0 {
-                0
-            } else {
-                size_bytes.div_ceil(1024 * 1024)
-            };
-            hash_folderoo::run_benchmark(alg, size_mb).map_err(|e| anyhow::anyhow!(e))?;
+            let size_bytes = args.size.unwrap_or(64 * 1024 * 1024);
+            hash_folderoo::bench::run_benchmark_bytes(alg, size_bytes)?;
         }
         Some(hash_folderoo::cli::Commands::Report(args)) => {
             let input = args
@@ -689,7 +617,7 @@ fn main() -> anyhow::Result<()> {
                 .as_ref()
                 .map(|p| p.to_string_lossy().into_owned())
                 .ok_or_else(|| anyhow::anyhow!("--input is required"))?;
-            let format = args.format.as_deref().unwrap_or("text");
+            let format = args.format.as_deref().unwrap_or("json");
             let include = if args.include.is_empty() {
                 vec![
                     "stats".to_string(),

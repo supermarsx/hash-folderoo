@@ -13,7 +13,17 @@ impl MeowHashExpander {
         Self { data: Vec::new() }
     }
 
+    pub fn host_supported() -> bool {
+        std::is_x86_feature_detected!("aes")
+            && std::is_x86_feature_detected!("ssse3")
+            && std::is_x86_feature_detected!("sse2")
+    }
+
     fn native_hash(data: &[u8]) -> Vec<u8> {
+        assert!(
+            Self::host_supported(),
+            "MeowHash requires AES, SSSE3, and SSE2 CPU features"
+        );
         let mut hasher = MeowHasher::new();
         hasher.update(data);
         hasher.finalize().to_vec()

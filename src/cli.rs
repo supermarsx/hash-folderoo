@@ -51,7 +51,7 @@ pub struct HashmapArgs {
     pub format: Option<String>,
 
     /// Hash algorithm to use (e.g. blake3, sha3)
-    #[arg(long, short('a'))]
+    #[arg(long, short('a'), visible_alias = "alg")]
     pub algorithm: Option<String>,
 
     /// Maximum directory traversal depth
@@ -108,11 +108,11 @@ pub struct HashmapArgs {
 #[derive(Args, Debug)]
 pub struct CompareArgs {
     /// Source path or file
-    #[arg(long)]
+    #[arg(long, visible_alias = "left")]
     pub source: Option<PathBuf>,
 
     /// Target path or file
-    #[arg(long)]
+    #[arg(long, visible_alias = "right")]
     pub target: Option<PathBuf>,
 
     /// Output file (defaults to stdout)
@@ -124,18 +124,22 @@ pub struct CompareArgs {
     pub format: Option<String>,
 
     /// Hash algorithm to use when hashing directories
-    #[arg(long, short('a'))]
+    #[arg(long, short('a'), visible_alias = "alg")]
     pub algorithm: Option<String>,
 }
 
 #[derive(Args, Debug)]
 pub struct CopydiffArgs {
-    /// Copy plan file (input or output depending on mode)
-    #[arg(long)]
+    /// Read a previously generated JSON copy plan
+    #[arg(long, conflicts_with_all = ["source", "target", "save_plan"])]
     pub plan: Option<PathBuf>,
 
+    /// Save a new plan for later review and execution (never replaces an existing file)
+    #[arg(long = "save-plan", conflicts_with = "execute")]
+    pub save_plan: Option<PathBuf>,
+
     /// Execute the planned operations
-    #[arg(long)]
+    #[arg(long, conflicts_with = "dry_run")]
     pub execute: bool,
 
     /// Show what would be done without executing
@@ -145,7 +149,7 @@ pub struct CopydiffArgs {
     #[arg(long = "git-diff")]
     pub git_diff: bool,
     /// Resume from a previously saved plan (reads a plan file provided with --plan)
-    #[arg(long = "resume")]
+    #[arg(long = "resume", requires_all = ["plan", "execute"])]
     pub resume: bool,
     /// Include file content hunks in the git-diff output (unified-like)
     #[arg(long = "git-diff-body")]
@@ -157,19 +161,19 @@ pub struct CopydiffArgs {
     #[arg(long = "git-diff-output")]
     pub git_diff_output: Option<PathBuf>,
     /// Source path or file (used to generate a plan when --plan is not provided)
-    #[arg(long)]
+    #[arg(long, visible_alias = "src")]
     pub source: Option<PathBuf>,
 
     /// Target path or file (used to generate a plan when --plan is not provided)
-    #[arg(long)]
+    #[arg(long, visible_alias = "dst")]
     pub target: Option<PathBuf>,
 
     /// Hash algorithm to use when hashing directories
-    #[arg(long, short('a'))]
+    #[arg(long, short('a'), visible_alias = "alg")]
     pub algorithm: Option<String>,
 
     /// Conflict handling strategy (overwrite, skip, rename)
-    #[arg(long = "conflict", default_value = "overwrite")]
+    #[arg(long = "conflict", default_value = "skip", value_parser = ["overwrite", "skip", "rename"])]
     pub conflict: String,
 
     /// Preserve file modification times when copying
@@ -244,7 +248,7 @@ pub struct RenamerArgs {
     pub git_diff_output: Option<PathBuf>,
 
     /// Don't actually rename, just show what would be renamed
-    #[arg(long = "dry-run")]
+    #[arg(long = "dry-run", visible_alias = "preview")]
     pub dry_run: bool,
 }
 
@@ -262,10 +266,10 @@ pub struct BenchmarkArgs {
 #[derive(Args, Debug)]
 pub struct ReportArgs {
     /// Input file (report source)
-    #[arg(long)]
+    #[arg(long, visible_alias = "from-map")]
     pub input: Option<PathBuf>,
 
-    /// Output format (json/csv)
+    /// Output format (json/yaml/csv/html; default json)
     #[arg(long)]
     pub format: Option<String>,
 
