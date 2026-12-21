@@ -68,14 +68,16 @@ fn conflicting_dry_run_and_execute_refuses_before_writing() {
 #[test]
 fn saved_copy_plan_is_bound_to_roots_not_working_directory() {
     let temp = tempfile::tempdir().unwrap();
-    let source = make_dir(temp.path(), "source");
-    let target = make_dir(temp.path(), "target");
-    let cwd = make_dir(temp.path(), "cwd");
+    // Saved plans must use the real temporary path, not macOS's /var alias.
+    let root = temp.path().canonicalize().unwrap();
+    let source = make_dir(&root, "source");
+    let target = make_dir(&root, "target");
+    let cwd = make_dir(&root, "cwd");
     fs::write(source.join("change.txt"), "fresh").unwrap();
     fs::write(source.join("new.txt"), "new").unwrap();
     fs::write(target.join("change.txt"), "original").unwrap();
     fs::write(cwd.join("change.txt"), "do not touch").unwrap();
-    let plan = temp.path().join("plan.json");
+    let plan = root.join("plan.json");
     let make_plan = || {
         let mut command = cli();
         command
