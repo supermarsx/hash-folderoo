@@ -602,8 +602,9 @@ mod tests {
     #[test]
     fn execute_copy_with_conflicts() {
         let dir = tempdir().unwrap();
-        let src_dir = dir.path().join("src");
-        let dst_dir = dir.path().join("dst");
+        let root = dir.path().canonicalize().unwrap();
+        let src_dir = root.join("src");
+        let dst_dir = root.join("dst");
         fs::create_dir_all(&src_dir).unwrap();
         fs::create_dir_all(&dst_dir).unwrap();
 
@@ -645,15 +646,16 @@ mod tests {
     #[test]
     fn execute_copy_plan_persists_status_and_resume() {
         let dir = tempdir().unwrap();
-        let src_dir = dir.path().join("src");
-        let dst_dir = dir.path().join("dst");
+        let root = dir.path().canonicalize().unwrap();
+        let src_dir = root.join("src");
+        let dst_dir = root.join("dst");
         fs::create_dir_all(&src_dir).unwrap();
         fs::create_dir_all(&dst_dir).unwrap();
 
         let src_file = src_dir.join("file.txt");
         fs::write(&src_file, b"hello").unwrap();
 
-        let plan_path = dir.path().join("plan.json");
+        let plan_path = root.join("plan.json");
         let mut plan = CopyPlan::new();
         plan.meta = Some(PlanMetadata {
             version: 1,
@@ -700,8 +702,9 @@ mod tests {
     #[test]
     fn plan_with_single_operation() {
         let dir = tempdir().unwrap();
-        let src = dir.path().join("src.txt");
-        let dst = dir.path().join("dst.txt");
+        let root = dir.path().canonicalize().unwrap();
+        let src = root.join("src.txt");
+        let dst = root.join("dst.txt");
         fs::write(&src, b"content").unwrap();
 
         let mut plan = CopyPlan::new();
@@ -725,8 +728,9 @@ mod tests {
     #[test]
     fn plan_creates_nested_directories() {
         let dir = tempdir().unwrap();
-        let src = dir.path().join("src.txt");
-        let dst = dir.path().join("a/b/c/dst.txt");
+        let root = dir.path().canonicalize().unwrap();
+        let src = root.join("src.txt");
+        let dst = root.join("a/b/c/dst.txt");
         fs::write(&src, b"nested").unwrap();
 
         let mut plan = CopyPlan::new();
@@ -768,8 +772,9 @@ mod tests {
     #[test]
     fn plan_with_dry_run() {
         let dir = tempdir().unwrap();
-        let src = dir.path().join("src.txt");
-        let dst = dir.path().join("dst.txt");
+        let root = dir.path().canonicalize().unwrap();
+        let src = root.join("src.txt");
+        let dst = root.join("dst.txt");
         fs::write(&src, b"test").unwrap();
 
         let mut plan = CopyPlan::new();
@@ -793,8 +798,9 @@ mod tests {
     #[test]
     fn plan_preserves_timestamps() {
         let dir = tempdir().unwrap();
-        let src = dir.path().join("src.txt");
-        let dst = dir.path().join("dst.txt");
+        let root = dir.path().canonicalize().unwrap();
+        let src = root.join("src.txt");
+        let dst = root.join("dst.txt");
         fs::write(&src, b"timestamp test").unwrap();
 
         // Set a specific modification time
@@ -832,8 +838,9 @@ mod tests {
     #[test]
     fn plan_with_large_file() {
         let dir = tempdir().unwrap();
-        let src = dir.path().join("large.bin");
-        let dst = dir.path().join("large_copy.bin");
+        let root = dir.path().canonicalize().unwrap();
+        let src = root.join("large.bin");
+        let dst = root.join("large_copy.bin");
 
         // Create a 10 MB file
         let data = vec![0xAB; 10 * 1024 * 1024];
@@ -861,8 +868,9 @@ mod tests {
     #[test]
     fn plan_with_multiple_operations() {
         let dir = tempdir().unwrap();
-        let src_dir = dir.path().join("src");
-        let dst_dir = dir.path().join("dst");
+        let root = dir.path().canonicalize().unwrap();
+        let src_dir = root.join("src");
+        let dst_dir = root.join("dst");
         fs::create_dir_all(&src_dir).unwrap();
         fs::create_dir_all(&dst_dir).unwrap();
 
@@ -907,8 +915,9 @@ mod tests {
     #[test]
     fn plan_handles_empty_files() {
         let dir = tempdir().unwrap();
-        let src = dir.path().join("empty.txt");
-        let dst = dir.path().join("empty_copy.txt");
+        let root = dir.path().canonicalize().unwrap();
+        let src = root.join("empty.txt");
+        let dst = root.join("empty_copy.txt");
         fs::write(&src, b"").unwrap();
 
         let mut plan = CopyPlan::new();
