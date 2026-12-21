@@ -25,7 +25,7 @@ search.addEventListener("input", () => {
 const scenario = document.querySelector("#scenario");
 if (scenario) {
   const commands = {
-    inventory: ["hash-folderoo hashmap --path ./sample", "Illustration: the command would print an inventory with paths and content fingerprints for the example folder."],
+    inventory: ["hash-folderoo hashmap --path ./sample --output ./inventory.json", "Illustration: the command would write an inventory of paths and content fingerprints to the example output file. This page does not write it."],
     compare: ["hash-folderoo compare --source ./before --target ./after", "Illustration: the command would report differences between the two sample folders without changing them."],
     report: ["hash-folderoo report --input ./inventory.json --include stats,duplicates,largest", "Illustration: the command would summarize an existing inventory. It does not open a file from this page."]
   };

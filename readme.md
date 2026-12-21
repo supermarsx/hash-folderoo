@@ -8,10 +8,10 @@ A Rust command-line toolkit for answering **what changed in this folder?** Creat
 
 ## Quick start
 
-After installing, these examples print reports instead of writing to either folder:
+After installing, save an inventory to an explicit file or compare two folders without changing either one:
 
 ```sh
-hash-folderoo hashmap --path ./example
+hash-folderoo hashmap --path ./example --output ./inventory.json
 hash-folderoo compare --source ./before --target ./after
 ```
 

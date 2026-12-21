@@ -8,7 +8,8 @@ permissions:
   contents: read
 concurrency:
   group: native-packages-${{ github.ref }}
-  cancel-in-progress: false
+  # A newer build can supersede an obsolete pilot, never an enabled publisher.
+  cancel-in-progress: ${{ vars.FOLDEROO_PUBLISH_VERIFIED != 'true' }}
 
 jobs:
   quality:
@@ -74,7 +75,7 @@ jobs:
           mkdir -p "$temp/one" "$temp/two"
           printf '%s\n' sample > "$temp/one/keep.txt"
           cp "$temp/one/keep.txt" "$temp/two/keep.txt"
-          "$exe" hashmap --path "$temp/one" --format json > "$temp/map.json"
+          "$exe" hashmap --path "$temp/one" --format json --output "$temp/map.json"
           python -c 'import json,sys; p=json.load(open(sys.argv[1])); assert isinstance(p,(dict,list)) and "keep.txt" in str(p)' "$temp/map.json"
           "$exe" compare --source "$temp/one" --target "$temp/two" --format json > "$temp/diff.json"
           python -m json.tool "$temp/diff.json" > /dev/null
