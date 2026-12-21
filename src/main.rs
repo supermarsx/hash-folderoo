@@ -334,7 +334,7 @@ fn main() -> anyhow::Result<()> {
 
             let mut timings_vec = timings.lock().unwrap().clone();
             if !timings_vec.is_empty() && !args.silent {
-                timings_vec.sort_by(|a, b| b.duration.cmp(&a.duration));
+                timings_vec.sort_by_key(|timing| std::cmp::Reverse(timing.duration));
                 info!("Top slowest files:");
                 for timing in timings_vec.iter().take(5) {
                     info!("  {:>8.3?} {}", timing.duration, timing.path);
