@@ -6,8 +6,10 @@ use tempfile::tempdir;
 #[test]
 fn copydiff_resume_executes_and_persists_plan() -> Result<(), Box<dyn std::error::Error>> {
     let dir = tempdir()?;
-    let src = dir.path().join("src");
-    let dst = dir.path().join("dst");
+    // macOS may expose the temporary directory through the /var symlink.
+    let root = dir.path().canonicalize()?;
+    let src = root.join("src");
+    let dst = root.join("dst");
     create_dir_all(&src)?;
     create_dir_all(&dst)?;
 
@@ -15,7 +17,7 @@ fn copydiff_resume_executes_and_persists_plan() -> Result<(), Box<dyn std::error
     write(src.join("a.txt"), b"hello")?;
 
     // create a minimal plan JSON referencing src/dst
-    let plan = dir.path().join("plan.json");
+    let plan = root.join("plan.json");
     let plan_json = serde_json::json!({
         "meta": { "version": 1, "generated_at": "now" },
         "ops": [
