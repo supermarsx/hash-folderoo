@@ -29,7 +29,7 @@ impl Pipeline {
     }
 
     pub fn with_threads(mut self, threads: Option<usize>) -> Self {
-        self.threads_override = threads.and_then(|t| if t == 0 { None } else { Some(t) });
+        self.threads_override = threads.filter(|&t| t != 0);
         self
     }
 

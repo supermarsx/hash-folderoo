@@ -361,7 +361,7 @@ mod tests {
         // Edge case: pool with 0 max buffers should still allow allocation
         let pool = BufferPool::new(0, 1024);
         let buf = pool.get();
-        assert!(buf.as_slice().len() > 0);
+        assert!(!buf.as_slice().is_empty());
     }
 
     #[test]
@@ -394,21 +394,21 @@ mod tests {
     #[test]
     fn buffer_pool_reuse_after_drop() {
         let pool = BufferPool::new(2, 1024);
-        
+
         // Allocate and drop
         {
             let _b1 = pool.get();
             let _b2 = pool.get();
         }
-        
+
         let initial_allocated = pool.allocated_buffers();
-        
+
         // Should reuse buffers
         {
             let _b3 = pool.get();
             let _b4 = pool.get();
         }
-        
+
         // Allocation count should not increase significantly
         assert_eq!(pool.allocated_buffers(), initial_allocated);
     }
@@ -416,12 +416,12 @@ mod tests {
     #[test]
     fn buffer_pool_exceeds_capacity_gracefully() {
         let pool = BufferPool::new(2, 1024);
-        
+
         let _b1 = pool.get();
         let _b2 = pool.get();
         let _b3 = pool.get(); // Exceeds capacity
         let _b4 = pool.get();
-        
+
         // Should still work, just allocate more
         assert!(pool.allocated_buffers() >= 4);
     }
@@ -438,7 +438,8 @@ mod tests {
     #[test]
     fn recommend_config_with_very_high_memory() {
         // Edge case: 100 GB available
-        let plan = recommend_config(MemoryMode::Booster, None, Some(100 * 1024 * 1024 * 1024)).unwrap();
+        let plan =
+            recommend_config(MemoryMode::Booster, None, Some(100 * 1024 * 1024 * 1024)).unwrap();
         assert!(plan.threads >= 1);
         assert!(plan.num_buffers >= 1);
         // Should cap at reasonable values
@@ -449,7 +450,7 @@ mod tests {
     fn recommend_config_thread_override_works() {
         let plan1 = recommend_config(MemoryMode::Balanced, Some(1), None).unwrap();
         assert_eq!(plan1.threads, 1);
-        
+
         let plan2 = recommend_config(MemoryMode::Balanced, Some(32), None).unwrap();
         assert_eq!(plan2.threads, 32);
     }
@@ -457,7 +458,11 @@ mod tests {
     #[test]
     fn recommend_config_all_modes() {
         // Ensure all modes produce valid configs
-        for mode in &[MemoryMode::Stream, MemoryMode::Balanced, MemoryMode::Booster] {
+        for mode in &[
+            MemoryMode::Stream,
+            MemoryMode::Balanced,
+            MemoryMode::Booster,
+        ] {
             let plan = recommend_config(*mode, None, None).unwrap();
             assert!(plan.threads >= 1);
             assert!(plan.buffer_size >= 1024);
@@ -468,13 +473,34 @@ mod tests {
 
     #[test]
     fn memory_mode_from_str() {
-        assert!(matches!(MemoryMode::from_name("stream"), MemoryMode::Stream));
-        assert!(matches!(MemoryMode::from_name("STREAM"), MemoryMode::Stream));
-        assert!(matches!(MemoryMode::from_name("balanced"), MemoryMode::Balanced));
-        assert!(matches!(MemoryMode::from_name("BALANCED"), MemoryMode::Balanced));
-        assert!(matches!(MemoryMode::from_name("booster"), MemoryMode::Booster));
-        assert!(matches!(MemoryMode::from_name("BOOSTER"), MemoryMode::Booster));
-        assert!(matches!(MemoryMode::from_name("invalid"), MemoryMode::Balanced)); // default
+        assert!(matches!(
+            MemoryMode::from_name("stream"),
+            MemoryMode::Stream
+        ));
+        assert!(matches!(
+            MemoryMode::from_name("STREAM"),
+            MemoryMode::Stream
+        ));
+        assert!(matches!(
+            MemoryMode::from_name("balanced"),
+            MemoryMode::Balanced
+        ));
+        assert!(matches!(
+            MemoryMode::from_name("BALANCED"),
+            MemoryMode::Balanced
+        ));
+        assert!(matches!(
+            MemoryMode::from_name("booster"),
+            MemoryMode::Booster
+        ));
+        assert!(matches!(
+            MemoryMode::from_name("BOOSTER"),
+            MemoryMode::Booster
+        ));
+        assert!(matches!(
+            MemoryMode::from_name("invalid"),
+            MemoryMode::Balanced
+        )); // default
     }
 
     #[test]
@@ -491,18 +517,18 @@ mod tests {
     fn buffer_pool_stress_test() {
         let pool = BufferPool::new(5, 4096);
         let mut buffers = vec![];
-        
+
         // Allocate many buffers
         for _ in 0..100 {
             buffers.push(pool.get());
         }
-        
+
         // Should handle over-allocation
         assert!(pool.allocated_buffers() >= 100);
-        
+
         // Drop all
         buffers.clear();
-        
+
         // New allocations should reuse
         let _b = pool.get();
     }

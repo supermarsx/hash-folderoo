@@ -33,12 +33,7 @@ pub fn render_json_to_html(input_json: &Path, out_html: &Path) -> Result<()> {
 /// For `format == "json"` we print an enriched JSON that includes a `total_files` key.
 /// For `format == "yaml"` we print the enriched data as YAML.
 /// For `format == "csv"` we print entries as CSV rows (path, hash, size, mtime).
-pub fn generate_report(
-    input: &str,
-    format: &str,
-    include: &[String],
-    top_n: usize,
-) -> Result<()> {
+pub fn generate_report(input: &str, format: &str, include: &[String], top_n: usize) -> Result<()> {
     let in_path = Path::new(input);
     if !in_path.exists() {
         anyhow::bail!("input report not found: {}", input);
@@ -81,11 +76,7 @@ pub fn generate_report(
 const ALWAYS_KEEP_KEYS: &[&str] = &["version", "total_files", "algorithm"];
 
 /// Read the input JSON, enrich with `total_files`, and apply `include`/`top_n` filtering.
-fn enrich_report(
-    in_path: &Path,
-    include: &[String],
-    top_n: usize,
-) -> Result<serde_json::Value> {
+fn enrich_report(in_path: &Path, include: &[String], top_n: usize) -> Result<serde_json::Value> {
     let s = fs::read_to_string(in_path)?;
     let mut v: serde_json::Value = serde_json::from_str(&s)?;
     let total = v
@@ -243,12 +234,7 @@ mod tests {
 
         // This would print to stdout; we can't easily capture it in a unit test
         // but we can at least verify it doesn't panic
-        let result = generate_report(
-            in_path.to_str().unwrap(),
-            "json",
-            &vec![],
-            10,
-        );
+        let result = generate_report(in_path.to_str().unwrap(), "json", &[], 10);
         assert!(result.is_ok());
 
         let _ = fs::remove_file(in_path);
@@ -267,12 +253,7 @@ mod tests {
         let sample = r#"{"algorithm":"blake3","size_mb":64}"#;
         fs::write(&in_path, sample).expect("write sample json");
 
-        let result = generate_report(
-            in_path.to_str().unwrap(),
-            "html",
-            &vec![],
-            10,
-        );
+        let result = generate_report(in_path.to_str().unwrap(), "html", &[], 10);
         assert!(result.is_ok());
         assert!(out_path.exists());
 
@@ -286,12 +267,7 @@ mod tests {
 
     #[test]
     fn generate_report_nonexistent_file() {
-        let result = generate_report(
-            "/nonexistent/path/to/file.json",
-            "html",
-            &vec![],
-            10,
-        );
+        let result = generate_report("/nonexistent/path/to/file.json", "html", &[], 10);
         assert!(result.is_err());
     }
 
@@ -309,7 +285,7 @@ mod tests {
 
         let result = render_json_to_html(&in_path, &out_path);
         assert!(result.is_ok());
-        
+
         let html = fs::read_to_string(&out_path).expect("read html");
         assert!(html.contains("{}"));
 
@@ -362,7 +338,7 @@ mod tests {
         let sample = r#"{"version":"1","entries":[{"path":"a.txt","hash":"abc"},{"path":"b.txt","hash":"def"}]}"#;
         fs::write(&in_path, sample).expect("write sample json");
 
-        let result = generate_report(in_path.to_str().unwrap(), "yaml", &vec![], 0);
+        let result = generate_report(in_path.to_str().unwrap(), "yaml", &[], 0);
         assert!(result.is_ok());
 
         let _ = fs::remove_file(in_path);
@@ -380,7 +356,7 @@ mod tests {
         let sample = r#"{"version":"1","entries":[{"path":"a.txt","hash":"abc"},{"path":"b.txt","hash":"def"}]}"#;
         fs::write(&in_path, sample).expect("write sample json");
 
-        let result = generate_report(in_path.to_str().unwrap(), "csv", &vec![], 0);
+        let result = generate_report(in_path.to_str().unwrap(), "csv", &[], 0);
         assert!(result.is_ok());
 
         let _ = fs::remove_file(in_path);
@@ -397,7 +373,7 @@ mod tests {
 
         fs::write(&in_path, r#"{"version":"1"}"#).expect("write sample json");
 
-        let result = generate_report(in_path.to_str().unwrap(), "xml", &vec![], 0);
+        let result = generate_report(in_path.to_str().unwrap(), "xml", &[], 0);
         assert!(result.is_err());
 
         let _ = fs::remove_file(in_path);
@@ -412,15 +388,11 @@ mod tests {
             .as_secs();
         let in_path = tmp.join(format!("filter-{}.json", ts));
 
-        let sample = r#"{"version":"1","entries":[{"path":"a.txt"}],"stats":{"count":1},"extra":"data"}"#;
+        let sample =
+            r#"{"version":"1","entries":[{"path":"a.txt"}],"stats":{"count":1},"extra":"data"}"#;
         fs::write(&in_path, sample).expect("write sample json");
 
-        let result = enrich_report(
-            &in_path,
-            &["entries".to_string()],
-            0,
-        )
-        .unwrap();
+        let result = enrich_report(&in_path, &["entries".to_string()], 0).unwrap();
 
         // Should keep version (always), total_files (always), and entries (included)
         let obj = result.as_object().unwrap();
@@ -443,7 +415,8 @@ mod tests {
             .as_secs();
         let in_path = tmp.join(format!("topn-{}.json", ts));
 
-        let sample = r#"{"version":"1","entries":[{"path":"a.txt"},{"path":"b.txt"},{"path":"c.txt"}]}"#;
+        let sample =
+            r#"{"version":"1","entries":[{"path":"a.txt"},{"path":"b.txt"},{"path":"c.txt"}]}"#;
         fs::write(&in_path, sample).expect("write sample json");
 
         let result = enrich_report(&in_path, &[], 2).unwrap();

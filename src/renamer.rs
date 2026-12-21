@@ -279,11 +279,11 @@ mod tests {
         write(root.join("file1.txt"), b"hello").unwrap();
         write(root.join("file2.txt"), b"world").unwrap();
 
-        // regex replace digits with X
+        // Generate distinct valid targets, while keeping apply in dry-run.
         let res = rename_files_with_options(
             &root,
             Some("file(\\d)"),
-            Some("fileX"),
+            Some("fileX$1"),
             None,
             true,
             true,

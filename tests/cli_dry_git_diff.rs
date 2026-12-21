@@ -63,10 +63,7 @@ fn copydiff_dry_run_git_diff_shows_content_hunks() -> Result<(), Box<dyn std::er
     cmd.assert()
         .success()
         // at minimum, we expect a git-style header and content lines for the differing file
-        .stdout(
-            predicate::str::contains("diff --git")
-                .and(predicate::str::contains("world")),
-        );
+        .stdout(predicate::str::contains("diff --git").and(predicate::str::contains("world")));
 
     Ok(())
 }

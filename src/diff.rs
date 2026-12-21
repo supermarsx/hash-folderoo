@@ -352,7 +352,7 @@ mod tests {
         let src = dir.path().join("source.txt");
         let dst = dir.path().join("dest.txt");
         std::fs::write(&src, b"line1\nline2\nline3\n").unwrap();
-        
+
         let diff = format_copy_diff(&src, &dst, true, Some(&src.to_string_lossy()), false, 3);
         assert!(diff.contains("diff --git"));
         assert!(diff.contains("new file mode"));
@@ -408,7 +408,7 @@ mod tests {
         let src = PathBuf::from(&long_path);
         let dst = PathBuf::from("short.txt");
         let diff = format_copy_diff(&src, &dst, true, None, false, 3);
-        assert!(diff.len() > 0);
+        assert!(!diff.is_empty());
     }
 
     #[test]
@@ -431,14 +431,14 @@ mod tests {
     fn copy_diff_with_multiple_context_lines() {
         let src = PathBuf::from("test.txt");
         let dst = PathBuf::from("copy.txt");
-        
+
         let diff1 = format_copy_diff(&src, &dst, true, None, false, 1);
         let diff3 = format_copy_diff(&src, &dst, true, None, false, 3);
         let diff10 = format_copy_diff(&src, &dst, true, None, false, 10);
-        
-        assert!(diff1.len() > 0);
-        assert!(diff3.len() > 0);
-        assert!(diff10.len() > 0);
+
+        assert!(!diff1.is_empty());
+        assert!(!diff3.is_empty());
+        assert!(!diff10.is_empty());
     }
 
     #[test]
@@ -446,10 +446,10 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let src = dir.path().join("real.txt");
         std::fs::write(&src, "Hello\nWorld\n").unwrap();
-        
+
         let dst = PathBuf::from("destination.txt");
         let diff = format_copy_diff(&dst, &src, true, Some(&src.to_string_lossy()), false, 3);
-        assert!(diff.len() > 0);
+        assert!(!diff.is_empty());
     }
 
     #[test]
@@ -457,8 +457,15 @@ mod tests {
         let src = PathBuf::from("src.txt");
         let dst = PathBuf::from("dst.txt");
         let nonexistent = PathBuf::from("/nonexistent/file.txt");
-        
-        let diff = format_copy_diff(&src, &dst, true, Some(&nonexistent.to_string_lossy()), false, 3);
+
+        let diff = format_copy_diff(
+            &src,
+            &dst,
+            true,
+            Some(&nonexistent.to_string_lossy()),
+            false,
+            3,
+        );
         // Should still produce diff, just without content
         assert!(diff.contains("diff --git"));
     }
@@ -469,7 +476,7 @@ mod tests {
         let dst = PathBuf::from("b.txt");
         let diff = format_copy_diff(&src, &dst, false, None, false, 3);
         // Should have ANSI color codes when not plain
-        assert!(diff.len() > 0);
+        assert!(!diff.is_empty());
     }
 
     #[test]
@@ -477,7 +484,7 @@ mod tests {
         let src = PathBuf::from("old.txt");
         let dst = PathBuf::from("new.txt");
         let diff = format_rename_diff(&src, &dst, false, 3);
-        assert!(diff.len() > 0);
+        assert!(!diff.is_empty());
     }
 
     #[test]
@@ -485,7 +492,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let src = dir.path().join("empty.txt");
         std::fs::write(&src, b"").unwrap();
-        
+
         let dst = PathBuf::from("empty_copy.txt");
         let diff = format_copy_diff(&dst, &src, true, Some(&src.to_string_lossy()), false, 3);
         assert!(diff.contains("diff --git"));
