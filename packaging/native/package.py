@@ -73,7 +73,7 @@ def rpm(package_dir, version, arch, exe, license_file, dest):
 Version: {version}
 Release: 1
 Summary: Folder inventory and comparison CLI
-License: MIT OR Apache-2.0
+License: MIT
 Source0: {NAME}
 Source1: license.md
 %global debug_package %{{nil}}
