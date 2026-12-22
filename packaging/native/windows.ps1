@@ -15,6 +15,9 @@ $source = (Resolve-Path "target/release/hash-folderoo.exe").Path
 $dest = (Resolve-Path './dist').Path
 Copy-Item -LiteralPath $source -Destination $payload.FullName
 Copy-Item -LiteralPath 'license.md' -Destination $payload.FullName
+$notices = (Resolve-Path 'third-party-notices.txt').Path
+Copy-Item -LiteralPath $notices -Destination $payload.FullName
+$noticeHash = (Get-FileHash -LiteralPath $notices -Algorithm SHA256).Hash
 $sha = (Get-FileHash -LiteralPath $source -Algorithm SHA256).Hash
 $base = "hash-folderoo-$Version-windows-$Architecture"
 $msi = Join-Path $dest "$base.msi"
@@ -33,15 +36,19 @@ $extract = Start-Process msiexec.exe -ArgumentList @('/a', ('"' + $msi + '"'), '
 if ($extract.ExitCode -ne 0) { throw "MSI administrative extraction failed ($($extract.ExitCode))" }
 $msiExe = @(Get-ChildItem -LiteralPath $admin -Recurse -Filter hash-folderoo.exe -File)
 if ($msiExe.Count -ne 1 -or (Get-FileHash -LiteralPath $msiExe[0].FullName).Hash -ne $sha) { throw 'MSI payload mismatch' }
+$msiNotice = @(Get-ChildItem -LiteralPath $admin -Recurse -Filter third-party-notices.txt -File)
+if ($msiNotice.Count -ne 1 -or (Get-FileHash -LiteralPath $msiNotice[0].FullName).Hash -ne $noticeHash) { throw 'MSI notice mismatch' }
 $fromSetup = Join-Path $work 'setup-install'
 $install = Start-Process -FilePath $setup -Wait -PassThru -ArgumentList ('/S /D=' + $fromSetup)
 if ($install.ExitCode -ne 0) { throw "Setup failed ($($install.ExitCode))" }
 $actual = Join-Path $fromSetup 'hash-folderoo.exe'
 if ((Get-FileHash -LiteralPath $actual).Hash -ne $sha) { throw 'Setup payload mismatch' }
+$setupNotice = Join-Path $fromSetup 'third-party-notices.txt'
+if ((Get-FileHash -LiteralPath $setupNotice).Hash -ne $noticeHash) { throw 'Setup notice mismatch' }
 Invoke-Checked $actual @('--version')
 $foreign = Join-Path $fromSetup 'unrelated-test.txt'
 Set-Content -LiteralPath $foreign 'keep'
 $uninstall = Start-Process -FilePath (Join-Path $fromSetup 'Uninstall.exe') -Wait -PassThru -ArgumentList ('/S _?=' + $fromSetup)
-if ($uninstall.ExitCode -ne 0 -or -not (Test-Path -LiteralPath $foreign) -or (Test-Path -LiteralPath $actual)) {
+if ($uninstall.ExitCode -ne 0 -or -not (Test-Path -LiteralPath $foreign) -or (Test-Path -LiteralPath $actual) -or (Test-Path -LiteralPath $setupNotice)) {
     throw 'Setup uninstall failed ownership smoke test'
 }

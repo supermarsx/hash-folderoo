@@ -6,3 +6,7 @@ scripts/** linguist-vendored
 tests/** linguist-vendored
 *.ps1 linguist-vendored
 *.sh linguist-vendored
+
+# Preserve upstream notice bytes for reproducible packaging
+third-party-notices.txt -text -diff -whitespace
+packaging/native/notice-supplements/** -text -whitespace

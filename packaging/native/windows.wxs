@@ -13,6 +13,9 @@
       <Component Id="License" Guid="*">
         <File Source="$(var.Payload)\license.md" />
       </Component>
+      <Component Id="ThirdPartyNotices" Guid="*">
+        <File Source="$(var.Payload)\third-party-notices.txt" />
+      </Component>
     </ComponentGroup>
     <Feature Id="Product" Title="Hash Folderoo"><ComponentGroupRef Id="Files" /></Feature>
   </Package>
