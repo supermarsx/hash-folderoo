@@ -561,11 +561,10 @@ fn main() -> anyhow::Result<()> {
         Some(hash_folderoo::cli::Commands::Removempty(args)) => {
             let path = args
                 .path
-                .as_ref()
-                .map(|p| p.to_string_lossy().into_owned())
+                .as_deref()
                 .ok_or_else(|| anyhow::anyhow!("--path is required"))?;
             hash_folderoo::remove_empty_directories(
-                std::path::Path::new(&path),
+                path,
                 args.dry_run,
                 args.min_empty_depth,
                 &args.exclude,
@@ -579,8 +578,7 @@ fn main() -> anyhow::Result<()> {
         Some(hash_folderoo::cli::Commands::Renamer(args)) => {
             let path = args
                 .path
-                .as_ref()
-                .map(|p| p.to_string_lossy().into_owned())
+                .as_deref()
                 .ok_or_else(|| anyhow::anyhow!("--path is required"))?;
 
             // If a mapping file is provided, it takes precedence. Otherwise pattern (required) is used.
@@ -593,7 +591,7 @@ fn main() -> anyhow::Result<()> {
             let replace = args.replace.as_deref();
 
             hash_folderoo::rename_files_with_options(
-                std::path::Path::new(&path),
+                path,
                 pattern,
                 replace,
                 map_path,

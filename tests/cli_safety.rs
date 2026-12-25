@@ -362,3 +362,82 @@ fn benchmark_respects_bytes_and_reports_real_algorithms_for_all() {
         .assert()
         .failure();
 }
+
+#[cfg(target_os = "linux")]
+fn lossy_root_fixture(parent: &Path) -> (std::path::PathBuf, std::path::PathBuf) {
+    use std::{ffi::OsStr, os::unix::ffi::OsStrExt};
+
+    let selected = parent.join(OsStr::from_bytes(b"fixture-\xff"));
+    let sibling = parent.join("fixture-\u{fffd}");
+    assert_ne!(selected, sibling);
+    assert_eq!(selected.to_string_lossy(), sibling.to_string_lossy());
+    fs::create_dir(&selected).unwrap();
+    fs::create_dir(&sibling).unwrap();
+    (selected, sibling)
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn cleanup_uses_native_root_bytes() {
+    let temp = tempfile::tempdir().unwrap();
+    let (selected, sibling) = lossy_root_fixture(temp.path());
+    let selected_empty = make_dir(&selected, "selected-empty");
+    let sibling_empty = make_dir(&sibling, "sibling-empty");
+    let sentinel = sibling.join("keep.txt");
+    fs::write(&sentinel, b"unrelated").unwrap();
+    let command = || {
+        let mut cmd = cli();
+        cmd.args(["removempty", "--path"]).arg(&selected);
+        cmd
+    };
+
+    let preview = command().arg("--dry-run").assert().success();
+    assert!(selected_empty.is_dir());
+    assert!(sibling_empty.is_dir());
+    assert_eq!(fs::read(&sentinel).unwrap(), b"unrelated");
+    preview.stdout(
+        predicate::str::contains("selected-empty")
+            .and(predicate::str::contains("sibling-empty").not()),
+    );
+
+    command().assert().success();
+    assert!(selected.is_dir());
+    assert!(!selected_empty.exists());
+    assert!(sibling_empty.is_dir());
+    assert_eq!(fs::read(&sentinel).unwrap(), b"unrelated");
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn rename_uses_native_root_bytes() {
+    let temp = tempfile::tempdir().unwrap();
+    let (selected, sibling) = lossy_root_fixture(temp.path());
+    let source = selected.join("old.txt");
+    let destination = selected.join("new.txt");
+    let unrelated = sibling.join("old-other.txt");
+    let unexpected = sibling.join("new-other.txt");
+    fs::write(&source, b"selected").unwrap();
+    fs::write(&unrelated, b"unrelated").unwrap();
+    let command = || {
+        let mut cmd = cli();
+        cmd.args(["renamer", "--path"])
+            .arg(&selected)
+            .args(["--pattern", "old->new"]);
+        cmd
+    };
+
+    let preview = command().arg("--dry-run").assert().success();
+    assert_eq!(fs::read(&source).unwrap(), b"selected");
+    assert!(!destination.exists());
+    assert_eq!(fs::read(&unrelated).unwrap(), b"unrelated");
+    assert!(!unexpected.exists());
+    preview.stdout(
+        predicate::str::contains("new.txt").and(predicate::str::contains("new-other.txt").not()),
+    );
+
+    command().assert().success();
+    assert!(!source.exists());
+    assert_eq!(fs::read(&destination).unwrap(), b"selected");
+    assert_eq!(fs::read(&unrelated).unwrap(), b"unrelated");
+    assert!(!unexpected.exists());
+}
