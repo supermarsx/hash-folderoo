@@ -269,7 +269,7 @@ pub struct ReportArgs {
     #[arg(long, visible_alias = "from-map")]
     pub input: Option<PathBuf>,
 
-    /// Output format (json/yaml/csv/html; default json)
+    /// Output format (default json); HTML creates a new sibling .html file
     #[arg(long)]
     pub format: Option<String>,
 
@@ -277,7 +277,7 @@ pub struct ReportArgs {
     #[arg(long, value_delimiter = ',')]
     pub include: Vec<String>,
 
-    /// Number of entries for top lists
+    /// Maximum number of entries to keep (0 means unlimited)
     #[arg(long = "top-n")]
     pub top_n: Option<usize>,
 }

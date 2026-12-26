@@ -612,11 +612,11 @@ fn main() -> anyhow::Result<()> {
         Some(hash_folderoo::cli::Commands::Report(args)) => {
             let input = args
                 .input
-                .as_ref()
-                .map(|p| p.to_string_lossy().into_owned())
+                .as_deref()
                 .ok_or_else(|| anyhow::anyhow!("--input is required"))?;
             let format = args.format.as_deref().unwrap_or("json");
-            let include = if args.include.is_empty() {
+            let html = format.eq_ignore_ascii_case("html");
+            let include = if args.include.is_empty() && !html {
                 vec![
                     "stats".to_string(),
                     "duplicates".to_string(),
@@ -625,9 +625,8 @@ fn main() -> anyhow::Result<()> {
             } else {
                 args.include.clone()
             };
-            let top_n = args.top_n.unwrap_or(5);
-            hash_folderoo::generate_report(&input, format, &include, top_n)
-                .map_err(|e| anyhow::anyhow!(e))?;
+            let top_n = args.top_n.unwrap_or(if html { 0 } else { 5 });
+            hash_folderoo::report::generate_report_from_path(input, format, &include, top_n)?;
         }
         None => {
             println!("Run with --help for usage");

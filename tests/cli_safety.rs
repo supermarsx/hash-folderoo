@@ -441,3 +441,97 @@ fn rename_uses_native_root_bytes() {
     assert_eq!(fs::read(&unrelated).unwrap(), b"unrelated");
     assert!(!unexpected.exists());
 }
+
+fn report_html(input: &Path) -> Command {
+    let mut cmd = cli();
+    cmd.args(["report", "--input"])
+        .arg(input)
+        .args(["--format", "html"]);
+    cmd
+}
+
+#[test]
+fn report_html_preserves_existing_destination_and_input() {
+    let temp = tempfile::tempdir().unwrap();
+    let input = temp.path().join("inventory.json");
+    let output = input.with_extension("html");
+    let inventory = br#"{"entries":[]}"#;
+    let sentinel = b"existing HTML";
+    fs::write(&input, inventory).unwrap();
+    fs::write(&output, sentinel).unwrap();
+    report_html(&input)
+        .assert()
+        .failure()
+        .stderr(predicate::str::contains("refusing to overwrite"));
+    assert_eq!(fs::read(&input).unwrap(), inventory);
+    assert_eq!(fs::read(&output).unwrap(), sentinel);
+
+    fs::write(&output, inventory).unwrap();
+    report_html(&output)
+        .assert()
+        .failure()
+        .stderr(predicate::str::contains("refusing to overwrite"));
+    assert_eq!(fs::read(&output).unwrap(), inventory);
+}
+
+#[test]
+fn report_html_validates_and_filters_inventory() {
+    let temp = tempfile::tempdir().unwrap();
+    let input = temp.path().join("inventory.json");
+    let output = input.with_extension("html");
+    fs::write(&input, b"not JSON").unwrap();
+    report_html(&input).assert().failure();
+    assert!(!output.exists());
+
+    fs::write(
+        &input,
+        br#"{"entries":[{"path":"<first>"},{"path":"excluded-entry"}],"private":"excluded-section"}"#,
+    )
+    .unwrap();
+    report_html(&input)
+        .args(["--include", "entries", "--top-n", "1"])
+        .assert()
+        .success();
+    let html = fs::read_to_string(&output).unwrap();
+    assert!(html.contains("&lt;first&gt;"));
+    assert!(html.contains(r#""total_files": 2"#));
+    assert!(!html.contains("<first>"));
+    assert!(!html.contains("excluded-entry"));
+    assert!(!html.contains("excluded-section"));
+}
+
+#[cfg(unix)]
+#[test]
+fn report_html_uses_native_input_filename() {
+    use std::ffi::OsStr;
+    use std::os::unix::ffi::OsStrExt;
+
+    let temp = tempfile::tempdir().unwrap();
+    let input = temp.path().join(OsStr::from_bytes(b"inventory-\xff.json"));
+    let lossy_sibling = temp.path().join("inventory-\u{fffd}.json");
+    fs::write(&input, br#"{"unique":"native inventory"}"#).unwrap();
+    fs::write(&lossy_sibling, br#"{"unique":"different inventory"}"#).unwrap();
+    report_html(&input).assert().success();
+    assert!(fs::read_to_string(input.with_extension("html"))
+        .unwrap()
+        .contains("native inventory"));
+    assert!(!lossy_sibling.with_extension("html").exists());
+}
+
+#[cfg(unix)]
+#[test]
+fn report_html_refuses_dangling_symlink_destination() {
+    use std::os::unix::fs::symlink;
+
+    let temp = tempfile::tempdir().unwrap();
+    let input = temp.path().join("inventory.json");
+    let output = input.with_extension("html");
+    let target = temp.path().join("unexpected-target");
+    let inventory = br#"{"entries":[]}"#;
+    fs::write(&input, inventory).unwrap();
+    symlink(&target, &output).unwrap();
+    report_html(&input).assert().failure();
+    assert_eq!(fs::read_link(&output).unwrap(), target);
+    assert!(!target.exists());
+    assert_eq!(fs::read(input).unwrap(), inventory);
+}

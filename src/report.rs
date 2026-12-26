@@ -1,14 +1,18 @@
 use std::fs;
+use std::io::Write;
 use std::path::Path;
 
-use anyhow::Result;
+use anyhow::{Context, Result};
 
 /// Render a simple HTML view for a benchmark JSON report produced by
 /// `run_benchmark_and_save`. The JSON is embedded in a <pre> block with
 /// minimal HTML-escaping so the file can be opened in a browser.
 pub fn render_json_to_html(input_json: &Path, out_html: &Path) -> Result<()> {
     let json = fs::read_to_string(input_json)?;
+    write_html(&json, out_html, "Benchmark Report")
+}
 
+fn write_html(json: &str, out_html: &Path, title: &str) -> Result<()> {
     // Minimal HTML-escape for safety
     let escaped = json
         .replace('&', "&amp;")
@@ -16,14 +20,30 @@ pub fn render_json_to_html(input_json: &Path, out_html: &Path) -> Result<()> {
         .replace('>', "&gt;");
 
     let html = format!(
-        "<!doctype html>\n<html lang=\"en\">\n<head>\n<meta charset=\"utf-8\">\n<title>Benchmark Report</title>\n<style>body {{ font-family: system-ui, -apple-system, Roboto, 'Segoe UI', Helvetica, Arial; padding: 1rem; }} pre {{ background:#f6f8fa; padding:1rem; border-radius:6px; overflow:auto; }}</style>\n</head>\n<body>\n<h1>Benchmark Report</h1>\n<pre>{}</pre>\n</body>\n</html>",
+        "<!doctype html>\n<html lang=\"en\">\n<head>\n<meta charset=\"utf-8\">\n<title>{title}</title>\n<style>body {{ font-family: system-ui, -apple-system, Roboto, 'Segoe UI', Helvetica, Arial; padding: 1rem; }} pre {{ background:#f6f8fa; padding:1rem; border-radius:6px; overflow:auto; }}</style>\n</head>\n<body>\n<h1>{title}</h1>\n<pre>{}</pre>\n</body>\n</html>",
         escaped
     );
 
-    if let Some(parent) = out_html.parent() {
-        fs::create_dir_all(parent)?;
-    }
-    fs::write(out_html, html)?;
+    let parent = out_html
+        .parent()
+        .filter(|p| !p.as_os_str().is_empty())
+        .unwrap_or_else(|| Path::new("."));
+    fs::create_dir_all(parent)?;
+    let mut temp = tempfile::NamedTempFile::new_in(parent)?;
+    temp.write_all(html.as_bytes())?;
+    temp.persist_noclobber(out_html).map_err(|error| {
+        if error.error.kind() == std::io::ErrorKind::AlreadyExists {
+            anyhow::anyhow!(
+                "refusing to overwrite existing HTML destination: {}",
+                out_html.display()
+            )
+        } else {
+            anyhow::Error::new(error.error).context(format!(
+                "could not save HTML report: {}",
+                out_html.display()
+            ))
+        }
+    })?;
     Ok(())
 }
 
@@ -34,15 +54,25 @@ pub fn render_json_to_html(input_json: &Path, out_html: &Path) -> Result<()> {
 /// For `format == "yaml"` we print the enriched data as YAML.
 /// For `format == "csv"` we print entries as CSV rows (path, hash, size, mtime).
 pub fn generate_report(input: &str, format: &str, include: &[String], top_n: usize) -> Result<()> {
-    let in_path = Path::new(input);
-    if !in_path.exists() {
-        anyhow::bail!("input report not found: {}", input);
-    }
+    generate_report_from_path(Path::new(input), format, include, top_n)
+}
 
+/// Generate a report without converting the input filename to UTF-8.
+pub fn generate_report_from_path(
+    in_path: &Path,
+    format: &str,
+    include: &[String],
+    top_n: usize,
+) -> Result<()> {
     match format.to_lowercase().as_str() {
         "html" => {
             let out = in_path.with_extension("html");
-            render_json_to_html(in_path, &out)?;
+            let report = enrich_report(in_path, include, top_n)?;
+            write_html(
+                &serde_json::to_string_pretty(&report)?,
+                &out,
+                "Inventory Report",
+            )?;
             println!("Wrote report HTML to {}", out.display());
             Ok(())
         }
@@ -77,8 +107,10 @@ const ALWAYS_KEEP_KEYS: &[&str] = &["version", "total_files", "algorithm"];
 
 /// Read the input JSON, enrich with `total_files`, and apply `include`/`top_n` filtering.
 fn enrich_report(in_path: &Path, include: &[String], top_n: usize) -> Result<serde_json::Value> {
-    let s = fs::read_to_string(in_path)?;
-    let mut v: serde_json::Value = serde_json::from_str(&s)?;
+    let s = fs::read_to_string(in_path)
+        .with_context(|| format!("could not read input report: {}", in_path.display()))?;
+    let mut v: serde_json::Value = serde_json::from_str(&s)
+        .with_context(|| format!("invalid JSON report: {}", in_path.display()))?;
     let total = v
         .get("entries")
         .and_then(|e| e.as_array())
