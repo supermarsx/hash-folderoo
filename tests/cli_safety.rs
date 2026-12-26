@@ -477,7 +477,7 @@ fn report_html_preserves_existing_destination_and_input() {
 #[test]
 fn report_html_validates_and_filters_inventory() {
     let temp = tempfile::tempdir().unwrap();
-    let input = temp.path().join("inventory.json");
+    let input = temp.path().join("inventory-雪.json");
     let output = input.with_extension("html");
     fs::write(&input, b"not JSON").unwrap();
     report_html(&input).assert().failure();
@@ -500,7 +500,8 @@ fn report_html_validates_and_filters_inventory() {
     assert!(!html.contains("excluded-section"));
 }
 
-#[cfg(unix)]
+// macOS runners reject raw invalid UTF-8 filenames at fixture creation.
+#[cfg(target_os = "linux")]
 #[test]
 fn report_html_uses_native_input_filename() {
     use std::ffi::OsStr;
