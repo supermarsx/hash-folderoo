@@ -4,6 +4,7 @@ import tempfile
 import tomllib
 import unittest
 
+from dependency_notices import digest, read_lockfile, verify
 from release_version import allocate, stamp
 
 
@@ -32,7 +33,18 @@ class ReleaseVersionTests(unittest.TestCase):
             manifest.write_bytes(b'[package]\r\nname = "hash-folderoo"\r\nversion = "0.26.1"\r\n')
             lock.write_bytes(b'[[package]]\nname = "hash-folderoo"\nversion = "0.26.1"\n'
                              b'[[package]]\nname = "other"\nversion = "0.26.1"\n')
+            notices = root / "third-party-notices.txt"
+            header = f"Cargo.lock SHA-256: {digest(read_lockfile(lock))}".encode()
+            body = b"\n\nUpstream license text, unchanged\r\n"
+            notices.write_bytes(b"Notices\r\n" + header + body)
             stamp(root, "0.26.2")
+            verify(lock, notices)
+            self.assertTrue(notices.read_bytes().endswith(body))
+            before = manifest.read_bytes(), lock.read_bytes()
+            notices.write_bytes(b"Stale or unknown inventory")
+            with self.assertRaises(ValueError):
+                stamp(root, "0.26.3")
+            self.assertEqual((manifest.read_bytes(), lock.read_bytes()), before)
             self.assertIn(b'version = "0.26.2"\r\n', manifest.read_bytes())
             self.assertEqual([x["version"] for x in tomllib.loads(lock.read_text())["package"]],
                              ["0.26.2", "0.26.1"])

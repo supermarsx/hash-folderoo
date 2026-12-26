@@ -6,6 +6,8 @@ import re
 import subprocess
 import tomllib
 
+from dependency_notices import digest, read_lockfile, verify
+
 # Last SHA-tagged build. Never move this when rerunning or retrying releases.
 BASELINE = "c335a355b2d7107709c23c3066d040929ee84474"
 VERSION = re.compile(r"0\.[1-9][0-9]\.[1-9][0-9]*")
@@ -59,8 +61,20 @@ def stamp(root, version):
     lock_bytes, lock_count = re.subn(lock_pattern, lambda match: match[1] + target + match[2], raw_lock)
     if (m_count, lock_count) != (1, 1):
         raise ValueError("Unexpected Cargo manifest structure")
+    # Only the local package version changed. Validate the original inventory
+    # binding, then update just its header for this build copy of Cargo.lock.
+    notices = root / "third-party-notices.txt"
+    verify(lock, notices)
+    before = notices.read_bytes()
+    old_header = f"Cargo.lock SHA-256: {digest(read_lockfile(lock))}".encode()
+    normalized_lock = lock_bytes.replace(b"\r\n", b"\n")
+    new_header = f"Cargo.lock SHA-256: {digest(normalized_lock)}".encode()
+    if before.count(old_header) != 1:
+        raise ValueError("Unexpected notice checksum header")
     manifest.write_bytes(m)
     lock.write_bytes(lock_bytes)
+    notices.write_bytes(before.replace(old_header, new_header, 1))
+    verify(lock, notices)
 
 
 def main():
