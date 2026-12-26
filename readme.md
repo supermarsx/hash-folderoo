@@ -54,10 +54,6 @@ hash-folderoo renamer --path ./example --regex --pattern '^draft-' --replace 'fi
 
 Keep `--dry-run` when you only want a preview. Removing it allows the cleanup and rename commands to change the tree. For copy, `--execute` applies changes to the destination.
 
-## How releases are numbered
-
-Current releases use `0.YY.N`: `YY` is the UTC commit year and `N` is the automatic sequence for that year. The same number appears in the CLI and packages. Failed builds can leave a gap; reruns use the original number.
-
 ## Handbook and source
 
 [Command reference](https://supermarsx.github.io/hash-folderoo/commands.html) · [Common tasks](https://supermarsx.github.io/hash-folderoo/use-cases.html) · [Command builder](https://supermarsx.github.io/hash-folderoo/playground.html) · [Architecture](https://supermarsx.github.io/hash-folderoo/architecture.html) · [Build and test](https://supermarsx.github.io/hash-folderoo/development.html) · [GitHub](https://github.com/supermarsx/hash-folderoo)
