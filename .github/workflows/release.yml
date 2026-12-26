@@ -2,14 +2,9 @@ name: Native packages and release
 on:
   push:
     branches: [main]
-    paths: ['Cargo.toml', 'Cargo.lock', 'src/**', 'tests/**', 'packaging/native/**', '.github/workflows/release.yml']
   workflow_dispatch:
 permissions:
   contents: read
-concurrency:
-  group: native-packages-${{ github.ref }}
-  # A newer build can supersede an obsolete pilot, never an enabled publisher.
-  cancel-in-progress: ${{ vars.FOLDEROO_PUBLISH_VERIFIED != 'true' }}
 
 jobs:
   quality:
@@ -99,8 +94,35 @@ jobs:
             dist/*-setup.exe
           if-no-files-found: error
 
-  publish:
+  verify:
     needs: [quality, build]
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: native-*
+          path: packages
+      - name: Verify native inventory and build checksummed recipes
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 packaging/native/release_gate.py packages release
+          RELEASE_VERSION="$(python3 -c 'import tomllib; print(tomllib.load(open("Cargo.toml","rb"))["package"]["version"])')"
+          export RELEASE_VERSION RELEASE_TAG="v${RELEASE_VERSION}-sha.${GITHUB_SHA}"
+          python3 packaging/native/release_recipes.py release
+          (cd release && sha256sum --strict -c SHA256SUMS.txt)
+      - uses: actions/upload-artifact@v4
+        with:
+          name: verified-release
+          path: release/*
+          if-no-files-found: error
+
+  publish:
+    needs: verify
     if: github.ref == 'refs/heads/main' && vars.FOLDEROO_PUBLISH_VERIFIED == 'true'
     runs-on: ubuntu-24.04
     permissions:
@@ -111,10 +133,10 @@ jobs:
           persist-credentials: false
       - uses: actions/download-artifact@v4
         with:
-          pattern: native-*
-          path: packages
-      - name: Verify the exact archive and installer inventory
-        run: python3 packaging/native/release_gate.py packages release
+          name: verified-release
+          path: release
+      - name: Check release payload before upload
+        run: cd release && sha256sum --strict -c SHA256SUMS.txt
       - name: Create a draft, verify exact uploaded assets, then make it public
         env:
           GH_TOKEN: ${{ github.token }}
@@ -122,22 +144,28 @@ jobs:
         run: |
           set -euo pipefail
           version="$(python3 -c 'import tomllib; print(tomllib.load(open("Cargo.toml","rb"))["package"]["version"])')"
-          tag="v$version"
-          test "$(gh api "repos/$GITHUB_REPOSITORY/branches/main" --jq .commit.sha)" = "$GITHUB_SHA"
-          if git ls-remote --exit-code origin "refs/tags/$tag" >/dev/null; then
-            echo "Tag $tag already exists, leaving that release unchanged."
-            exit 0
-          else
-            test "$?" -eq 2
-          fi
+          tag="v${version}-sha.${GITHUB_SHA}"
+          # Refuse to overwrite any existing release or attach assets to a reused tag.
           if gh release view "$tag" >/dev/null 2>&1; then
             echo "A release or draft already exists for $tag; no overwrite."
             exit 0
           fi
-          gh release create "$tag" --draft --target "$GITHUB_SHA" --title "Hash Folderoo $version" --generate-notes release/*
+          if git ls-remote --exit-code origin "refs/tags/$tag" >/dev/null; then
+            echo "Tag $tag already exists; refusing to reuse it."
+            exit 1
+          else
+            test "$?" -eq 2
+          fi
+          gh release create "$tag" --draft --target "$GITHUB_SHA" --title "Hash Folderoo $version (${GITHUB_SHA:0:12})" --generate-notes release/*
           gh api "repos/$GITHUB_REPOSITORY/releases" --paginate --slurp |
             jq -e --arg tag "$tag" '[.[][] | select(.tag_name == $tag)] |
-              if length == 1 then .[0] | {isDraft: .draft, assets: .assets} else error("Expected one draft") end' > release.json
+              if length == 1 then .[0] | {isDraft: .draft, target: .target_commitish, assets: .assets} else error("Expected one draft") end' > release.json
+          jq -e --arg sha "$GITHUB_SHA" '.target == $sha' release.json >/dev/null
           python3 packaging/native/release_gate.py --check-upload release release.json
-          test "$(gh api "repos/$GITHUB_REPOSITORY/branches/main" --jq .commit.sha)" = "$GITHUB_SHA"
-          gh release edit "$tag" --draft=false --latest
+          # A slower older build still gets its own release, but cannot take over Latest.
+          latest=false
+          if [[ "$(gh api "repos/$GITHUB_REPOSITORY/branches/main" --jq .commit.sha)" == "$GITHUB_SHA" ]]; then
+            latest=true
+          fi
+          gh release edit "$tag" --draft=false --latest="$latest"
+          test "$(gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/$tag" --jq '.object.sha')" = "$GITHUB_SHA"
