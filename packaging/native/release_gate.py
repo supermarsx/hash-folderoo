@@ -54,12 +54,15 @@ def verify_upload(source, receipt):
 
 if __name__ == '__main__':
     p = argparse.ArgumentParser()
+    p.add_argument('--version')
     p.add_argument('--check-upload', action='store_true')
     p.add_argument('source', type=Path)
     p.add_argument('destination', type=Path)
     a = p.parse_args()
     if a.check_upload:
         verify_upload(a.source, a.destination)
+    elif a.version:
+        stage(a.source, a.destination, a.version)
     else:
         with Path('Cargo.toml').open('rb') as f:
             stage(a.source, a.destination, tomllib.load(f)['package']['version'])

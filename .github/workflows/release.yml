@@ -7,6 +7,24 @@ permissions:
   contents: read
 
 jobs:
+  plan:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Allocate the version for this exact commit
+        id: version
+        shell: bash
+        run: |
+          set -euo pipefail
+          version="$(python3 packaging/native/release_version.py plan --commit "$GITHUB_SHA")"
+          printf 'version=%s\n' "$version" >> "$GITHUB_OUTPUT"
+
   quality:
     if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-24.04
@@ -20,6 +38,7 @@ jobs:
       - run: cargo +stable clippy --locked --all-targets -- -D warnings
 
   build:
+    needs: plan
     if: github.ref == 'refs/heads/main'
     runs-on: ${{ matrix.runner }}
     strategy:
@@ -36,6 +55,7 @@ jobs:
       PLATFORM: ${{ matrix.os }}
       PACKAGE_ARCH: ${{ matrix.arch }}
       TARGET: ${{ matrix.target }}
+      PACKAGE_VERSION: ${{ needs.plan.outputs.version }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -60,12 +80,12 @@ jobs:
           set -euo pipefail
           rustup toolchain install stable --profile minimal
           test "$(rustc +stable -vV | sed -n 's/^host: //p')" = "$TARGET"
+          python packaging/native/release_version.py stamp --version "$PACKAGE_VERSION"
           cargo +stable test --locked --all-targets
           cargo +stable build --locked --release
           exe=target/release/hash-folderoo
           if [[ "$PLATFORM" == windows ]]; then exe="$exe.exe"; fi
-          version="$(python -c 'import tomllib; print(tomllib.load(open("Cargo.toml","rb"))["package"]["version"])')"
-          test "$("$exe" --version | tr -d '\r')" = "hash-folderoo $version"
+          test "$("$exe" --version | tr -d '\r')" = "hash-folderoo $PACKAGE_VERSION"
           temp="$(mktemp -d)"
           mkdir -p "$temp/one" "$temp/two"
           printf '%s\n' sample > "$temp/one/keep.txt"
@@ -74,8 +94,7 @@ jobs:
           python -c 'import json,sys; p=json.load(open(sys.argv[1])); assert isinstance(p,(dict,list)) and "keep.txt" in str(p)' "$temp/map.json"
           "$exe" compare --source "$temp/one" --target "$temp/two" --format json > "$temp/diff.json"
           python -m json.tool "$temp/diff.json" > /dev/null
-          python packaging/native/package.py --os "$PLATFORM" --arch "$PACKAGE_ARCH" --version "$version" --binary "$exe" --license license.md --out dist
-          printf 'PACKAGE_VERSION=%s\n' "$version" >> "$GITHUB_ENV"
+          python packaging/native/package.py --os "$PLATFORM" --arch "$PACKAGE_ARCH" --version "$PACKAGE_VERSION" --binary "$exe" --license license.md --out dist
       - name: Build and verify Windows installers
         if: matrix.os == 'windows'
         shell: pwsh
@@ -95,7 +114,7 @@ jobs:
           if-no-files-found: error
 
   verify:
-    needs: [quality, build]
+    needs: [plan, quality, build]
     if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-24.04
     steps:
@@ -107,12 +126,13 @@ jobs:
           pattern: native-*
           path: packages
       - name: Verify native inventory and build checksummed recipes
+        env:
+          RELEASE_VERSION: ${{ needs.plan.outputs.version }}
         shell: bash
         run: |
           set -euo pipefail
-          python3 packaging/native/release_gate.py packages release
-          RELEASE_VERSION="$(python3 -c 'import tomllib; print(tomllib.load(open("Cargo.toml","rb"))["package"]["version"])')"
-          export RELEASE_VERSION RELEASE_TAG="v${RELEASE_VERSION}-sha.${GITHUB_SHA}"
+          python3 packaging/native/release_gate.py --version "$RELEASE_VERSION" packages release
+          export RELEASE_TAG="v${RELEASE_VERSION}"
           python3 packaging/native/release_recipes.py release
           (cd release && sha256sum --strict -c SHA256SUMS.txt)
       - uses: actions/upload-artifact@v4
@@ -122,7 +142,7 @@ jobs:
           if-no-files-found: error
 
   publish:
-    needs: verify
+    needs: [plan, verify]
     if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-24.04
     permissions:
@@ -140,11 +160,12 @@ jobs:
       - name: Create a draft, verify exact uploaded assets, then make it public
         env:
           GH_TOKEN: ${{ github.token }}
+          RELEASE_VERSION: ${{ needs.plan.outputs.version }}
         shell: bash
         run: |
           set -euo pipefail
-          version="$(python3 -c 'import tomllib; print(tomllib.load(open("Cargo.toml","rb"))["package"]["version"])')"
-          tag="v${version}-sha.${GITHUB_SHA}"
+          version="$RELEASE_VERSION"
+          tag="v${version}"
           # Refuse to overwrite any existing release or attach assets to a reused tag.
           if gh release view "$tag" >/dev/null 2>&1; then
             echo "A release or draft already exists for $tag; no overwrite."

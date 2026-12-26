@@ -7,15 +7,13 @@ import re
 import sys
 
 
-def render(root, repo, tag, version, run):
+def render(root, repo, tag, version):
     if not re.fullmatch(r'[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+', repo):
         raise ValueError('Invalid repository name')
     if not re.fullmatch(r'[0-9]+\.[0-9]+\.[0-9]+', version):
         raise ValueError('Expected a stable three-component package version')
-    if not re.fullmatch(r'v' + re.escape(version) + r'-sha\.[0-9a-f]{40}', tag):
-        raise ValueError('Expected a full-commit release tag')
-    if not re.fullmatch(r'[0-9]+', run):
-        raise ValueError('Invalid workflow run number')
+    if tag != f'v{version}':
+        raise ValueError('Expected the exact version tag')
     url = f'https://github.com/{repo}/releases/download/{tag}'
     sums = {}
     for line in (root / 'SHA256SUMS.txt').read_text(encoding='ascii').splitlines():
@@ -29,7 +27,7 @@ def render(root, repo, tag, version, run):
         return f'{url}/{name}', sums[name]
 
     manifest = {
-        'version': f'{version}.{run}',
+        'version': version,
         'homepage': f'https://github.com/{repo}',
         'description': 'Cross-platform folder hashing and comparison CLI',
         'license': 'MIT',
@@ -44,7 +42,7 @@ def render(root, repo, tag, version, run):
         'class HashFolderoo < Formula',
         '  desc "Cross-platform folder hashing and comparison CLI"',
         f'  homepage "https://github.com/{repo}"',
-        f'  version "{version}.{run}"',
+        f'  version "{version}"',
         '  license "MIT"',
     ]
     for system, os_selector in [('macos', 'on_macos'), ('linux', 'on_linux')]:
@@ -64,7 +62,7 @@ def render(root, repo, tag, version, run):
 def main():
     root = Path(sys.argv[1])
     recipes = render(root, os.environ['GITHUB_REPOSITORY'], os.environ['RELEASE_TAG'],
-                     os.environ['RELEASE_VERSION'], os.environ['GITHUB_RUN_NUMBER'])
+                     os.environ['RELEASE_VERSION'])
     with (root / 'SHA256SUMS.txt').open('a', encoding='ascii', newline='\n') as checksums:
         for name, recipe in recipes.items():
             body = recipe.encode('ascii')

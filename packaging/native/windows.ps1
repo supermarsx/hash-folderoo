@@ -30,7 +30,8 @@ if (-not $nsis) {
     $nsisPath = Join-Path ${env:ProgramFiles(x86)} 'NSIS\makensis.exe'
     if (-not (Test-Path -LiteralPath $nsisPath)) { throw 'NSIS is not present on this image.' }
 } else { $nsisPath = $nsis.Source }
-Invoke-Checked $nsisPath @("/DOUTPUT=$setup", "/DPAYLOAD=$($payload.FullName)", 'packaging/native/windows.nsi')
+Invoke-Checked $nsisPath @("/DOUTPUT=$setup", "/DVERSION=$Version", "/DPAYLOAD=$($payload.FullName)", 'packaging/native/windows.nsi')
+if ((Get-Item -LiteralPath $setup).VersionInfo.ProductVersion -ne $Version) { throw 'Setup version metadata mismatch' }
 $admin = Join-Path $work 'msi-unpack'
 $extract = Start-Process msiexec.exe -ArgumentList @('/a', ('"' + $msi + '"'), '/qn', ('TARGETDIR="' + $admin + '"')) -PassThru -Wait
 if ($extract.ExitCode -ne 0) { throw "MSI administrative extraction failed ($($extract.ExitCode))" }

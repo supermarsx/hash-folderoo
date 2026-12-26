@@ -1,6 +1,6 @@
 [package]
 name = "hash-folderoo"
-version = "0.1.0"
+version = "0.26.1"
 description = "Multi-command cross-platform folder hashing and diff toolkit"
 readme = "readme.md"
 license = "MIT"

@@ -1,5 +1,10 @@
 Unicode true
 Name "Hash Folderoo"
+VIProductVersion "${VERSION}.0"
+VIAddVersionKey "ProductName" "Hash Folderoo"
+VIAddVersionKey "FileDescription" "Hash Folderoo Setup"
+VIAddVersionKey "FileVersion" "${VERSION}"
+VIAddVersionKey "ProductVersion" "${VERSION}"
 OutFile "${OUTPUT}"
 InstallDir "$LOCALAPPDATA\Programs\Hash Folderoo"
 RequestExecutionLevel user

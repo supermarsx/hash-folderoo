@@ -13,9 +13,9 @@ class ReleaseRecipesTests(unittest.TestCase):
         self.temp = tempfile.TemporaryDirectory()
         self.addCleanup(self.temp.cleanup)
         self.root = Path(self.temp.name)
-        self.version = '0.1.0'
+        self.version = '0.26.1'
         self.repo = 'supermarsx/hash-folderoo'
-        self.tag = f'v{self.version}-sha.' + 'a' * 40
+        self.tag = f'v{self.version}'
         self.sums = {
             name: hashlib.sha256(name.encode()).hexdigest()
             for group in inventory(self.version).values() for name in sorted(group)
@@ -29,7 +29,7 @@ class ReleaseRecipesTests(unittest.TestCase):
         )
 
     def test_recipes_pin_all_six_native_archives(self):
-        output = render(self.root, self.repo, self.tag, self.version, '17')
+        output = render(self.root, self.repo, self.tag, self.version)
         scoop = json.loads(output['hash-folderoo.json'])
         self.assertEqual(set(scoop['architecture']), {'64bit', 'arm64'})
         for label, arch in (('64bit', 'x64'), ('arm64', 'arm64')):
@@ -47,9 +47,9 @@ class ReleaseRecipesTests(unittest.TestCase):
         self.sums.pop(f'hash-folderoo-{self.version}-linux-arm64.tar.gz')
         self.write_sums()
         with self.assertRaises(KeyError):
-            render(self.root, self.repo, self.tag, self.version, '17')
+            render(self.root, self.repo, self.tag, self.version)
 
-    def test_moving_or_short_tags_are_not_allowed(self):
-        for tag in ('latest', 'v0.1.0-sha.aaaa'):
+    def test_moving_or_mismatched_tags_are_not_allowed(self):
+        for tag in ('latest', 'v0.26.2', 'v0.26.1-sha.aaaa'):
             with self.subTest(tag=tag), self.assertRaises(ValueError):
-                render(self.root, self.repo, tag, self.version, '17')
+                render(self.root, self.repo, tag, self.version)
