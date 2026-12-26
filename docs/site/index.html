@@ -1,5 +1,28 @@
 <!doctype html>
-<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Start here · Hash Folderoo</title><link rel="stylesheet" href="style.css"><script defer src="site.js"></script></head>
-<body><a class="skip" href="#content">Skip to content</a><header><a href="index.html">Hash Folderoo</a> · Handbook</header>
-<div class="layout"><aside><label for="search">Search the handbook</label><input id="search" type="search" autocomplete="off"><ul id="results" aria-label="Search results" aria-live="polite"></ul><nav aria-label="Handbook pages"><a href="index.html" aria-current=page>Start here</a><a href="use-cases.html">Use cases</a><a href="commands.html">Command reference</a><a href="playground.html">Command builder</a><a href="development.html">Development</a></nav></aside>
-<main id="content"><h1>Know what changed in a folder</h1><p>Hash Folderoo inventories files by content and compares directories or saved maps locally. Start with a read-only command on sample files.</p><h2>Install</h2><p>Use a matching asset on the <a href='https://github.com/supermarsx/hash-folderoo/releases'>releases page</a> if a verified build is available for your OS and architecture. Unpack a portable archive, put the executable on your PATH, then run <code>hash-folderoo --version</code>. See <a href='development.html'>development</a> for source builds.</p><h2>First inventory</h2><pre><code>hash-folderoo hashmap --path ./example --output ./inventory.json</code></pre><p>Choose an output path outside the scanned folder. Your configuration can supply an output file if you omit <code>--output</code>. Inventories can contain sensitive filenames. Keep them private.</p><h2>Command builder preview</h2><figure><img src="media/command-builder.png" alt="Hash Folderoo command builder showing the compare-folders example" width="1050" height="650"><figcaption>Screenshot of the docs simulator using fictional paths.</figcaption></figure><h2>Next steps</h2><p><a href='use-cases.html'>Choose a common task</a> or try the <a href='playground.html'>command builder</a>.</p><footer><a href="https://github.com/supermarsx/hash-folderoo">Source code and issue tracker</a></footer></main></div></body></html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Start here · Hash Folderoo</title>
+  <link rel="stylesheet" href="style.css">
+  <script defer src="site.js"></script>
+</head>
+<body>
+  <a class="skip" href="#content">Skip to content</a>
+  <header><a class="brand" href="index.html">Hash Folderoo</a><a href="https://github.com/supermarsx/hash-folderoo">GitHub</a></header>
+  <div class="layout">
+    <aside><label for="search">Search the handbook</label>
+      <input id="search" type="search" autocomplete="off" placeholder="Commands, flags, topics">
+      <ul id="results" aria-label="Search results" aria-live="polite"></ul>
+      <nav aria-label="Handbook pages"><a href="index.html" aria-current="page">Start here</a><a href="installation.html">Installation</a><a href="use-cases.html">Use cases</a><a href="commands.html">Command reference</a><a href="playground.html">Command builder</a><a href="architecture.html">Architecture</a><a href="development.html">Development</a></nav>
+    </aside>
+    <main id="content">
+      <h1>Know what changed in a folder</h1><p>Hash Folderoo is a local Rust CLI. Inventory files by content, compare two trees, review a proposed copy, or inspect a saved inventory without uploading any files.</p><p><a href="installation.html">Install</a> · <a href="commands.html">Command reference</a> · <a href="architecture.html">How it works</a></p><h2>First inventory and comparison</h2><pre><code>hash-folderoo --version
+hash-folderoo hashmap --path ./before --output ./before.json
+hash-folderoo compare --source ./before --target ./after
+hash-folderoo report --input ./before.json --include entries --top-n 10</code></pre><p>Use a new output file outside the scanned folder. Reports can contain private filenames and metadata. Start with disposable samples before using rename, removal or copy execution.</p><h2>Choose a task</h2><ul><li><a href="use-cases.html">Inventory before a migration, compare a backup, or preview cleanup.</a></li><li><a href="playground.html">Build a command in the non-executing simulator.</a></li><li><a href="development.html">Build from source and run the test suite.</a></li></ul>
+      <footer><a href="https://github.com/supermarsx/hash-folderoo">Source on GitHub</a> · <a href="https://github.com/supermarsx/hash-folderoo/issues">Report an issue</a> · <a href="https://github.com/supermarsx/hash-folderoo/blob/main/license.md">License</a></footer>
+    </main>
+  </div>
+</body>
+</html>

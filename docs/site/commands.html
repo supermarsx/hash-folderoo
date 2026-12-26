@@ -1,5 +1,86 @@
 <!doctype html>
-<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Command reference · Hash Folderoo</title><link rel="stylesheet" href="style.css"><script defer src="site.js"></script></head>
-<body><a class="skip" href="#content">Skip to content</a><header><a href="index.html">Hash Folderoo</a> · Handbook</header>
-<div class="layout"><aside><label for="search">Search the handbook</label><input id="search" type="search" autocomplete="off"><ul id="results" aria-label="Search results" aria-live="polite"></ul><nav aria-label="Handbook pages"><a href="index.html">Start here</a><a href="use-cases.html">Use cases</a><a href="commands.html" aria-current=page>Command reference</a><a href="playground.html">Command builder</a><a href="development.html">Development</a></nav></aside>
-<main id="content"><h1>Command reference</h1><p>Run <code>hash-folderoo &lt;command&gt; --help</code> to see the flags supported by your installed version.</p><h2>Read and compare</h2><dl><dt><code>hashmap --path DIR</code></dt><dd>Create a file inventory; <code>--format</code> selects JSON or CSV. Set <code>--output</code> explicitly to choose the file; the active configuration can provide a default.</dd><dt><code>compare --source PATH --target PATH</code></dt><dd>Compare directories or compatible saved maps; use matching algorithms and map formats.</dd><dt><code>report --input MAP</code></dt><dd>Read a JSON inventory and print to the terminal by default. <code>--format html</code> creates a new sibling <code>.html</code> file and refuses to replace an existing file. HTML includes the full inventory unless restricted: for example, <code>--include entries --top-n 10</code> keeps the first ten entries, not the ten largest. Review filenames and metadata before sharing.</dd><dt><code>benchmark</code> and <code>--alg-list</code></dt><dd>Run a local timing check or list available algorithms. Benchmarks say nothing about security.</dd></dl><h2>File-changing commands</h2><p><code>copydiff</code>, <code>renamer</code>, and <code>removempty</code> can change paths or contents. The current safety audit is in progress. Do not apply these against files you cannot restore. Do not combine <code>--dry-run</code> with <code>--execute</code>, and omit output-file flags when you need a no-write preview.</p><h2>Configuration</h2><p>Use <code>--config PATH</code> with one of the checked-in JSON, YAML, or TOML examples. The installed command’s help takes precedence over the design spec.</p><footer><a href="https://github.com/supermarsx/hash-folderoo">Source code and issue tracker</a></footer></main></div></body></html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Command reference · Hash Folderoo</title>
+  <link rel="stylesheet" href="style.css">
+  <script defer src="site.js"></script>
+</head>
+<body>
+  <a class="skip" href="#content">Skip to content</a>
+  <header><a class="brand" href="index.html">Hash Folderoo</a><a href="https://github.com/supermarsx/hash-folderoo">GitHub</a></header>
+  <div class="layout">
+    <aside><label for="search">Search the handbook</label>
+      <input id="search" type="search" autocomplete="off" placeholder="Commands, flags, topics">
+      <ul id="results" aria-label="Search results" aria-live="polite"></ul>
+      <nav aria-label="Handbook pages"><a href="index.html">Start here</a><a href="installation.html">Installation</a><a href="use-cases.html">Use cases</a><a href="commands.html" aria-current="page">Command reference</a><a href="playground.html">Command builder</a><a href="architecture.html">Architecture</a><a href="development.html">Development</a></nav>
+    </aside>
+    <main id="content">
+      <h1>Command reference</h1><p>All commands, their inputs and defaults, with a clear distinction between reading, writing reports and modifying files.</p><nav class="toc" aria-label="On this page"><a href="#global">Global options</a><a href="#hashmap">hashmap · Create an inventory</a><a href="#compare">compare · Compare folders or maps</a><a href="#copydiff">copydiff · Preview or apply a copy plan</a><a href="#removempty">removempty · Remove empty directories</a><a href="#renamer">renamer · Rename files</a><a href="#benchmark">benchmark · Measure local hashing</a><a href="#report">report · Read a saved JSON inventory</a><a href="#diff-output">Shared diff and output behavior</a></nav>
+<section id="global"><h2>Global options</h2>
+<p>Run a subcommand with <code>--help</code> to check flags in your build. Explicit configuration uses JSON, TOML or YAML. For inventory settings, supplied CLI values generally override configuration and environment defaults; CLI exclusions are added to configured exclusions. See <a href="development.html#configuration">configuration</a>.</p><dl class="flags"><dt><code>-h, --help / -V, --version</code></dt><dd>Display help or show the executable version.</dd>
+<dt><code>--alg-list</code></dt><dd>Print the hash algorithm list and exit without scanning.</dd>
+<dt><code>--config FILE</code></dt><dd>Load a specific configuration file. Relevant settings may supply scan or output paths.</dd></dl></section>
+<section id="hashmap"><h2>hashmap · Create an inventory</h2>
+<pre><code>hash-folderoo hashmap --path ./before --output ./before.json --algorithm blake3
+hash-folderoo hashmap --path ./before --dry-run</code></pre><p>Hashes files and normally writes JSON or CSV. A configured output can replace an existing file; choose a fresh destination outside the scanned tree. Dry-run still reads and hashes files but does not write the inventory.</p><dl class="flags"><dt><code>-p, --path DIR</code></dt><dd>Scan root; may come from configuration.</dd>
+<dt><code>-o, --output FILE</code></dt><dd>Write the inventory to a file instead of stdout.</dd>
+<dt><code>-f, --format json|csv</code></dt><dd>Choose the format; JSON is the built-in default and retains root and algorithm metadata.</dd>
+<dt><code>-a, --algorithm NAME (alias --alg)</code></dt><dd>Choose the hash; defaults to BLAKE3 when not configured. Keep the same algorithm and parameters for comparable inventories.</dd>
+<dt><code>--depth N / --strip-prefix PATH</code></dt><dd>Limit traversal depth; or record paths relative to an explicit prefix.</dd>
+<dt><code>--exclude GLOB[,GLOB]</code></dt><dd>Add repeatable or comma-separated exclusions.</dd>
+<dt><code>--follow-symlinks</code></dt><dd>Follow links, which can read outside the tree. Leave off unless intended.</dd>
+<dt><code>--xof-length BYTES / --force-expand</code></dt><dd>Request 1–4096 bytes; non-XOF algorithms require explicit opt-in to a non-standard expansion. Leave defaults for interoperable fingerprints.</dd>
+<dt><code>--progress / --silent</code></dt><dd>Show progress or suppress routine status, respectively.</dd>
+<dt><code>--dry-run</code></dt><dd>Hash without writing the inventory.</dd>
+<dt><code>--threads N / --mem-mode MODE / --max-ram BYTES</code></dt><dd>Adjust workers, buffering mode and hashing buffer budget. The buffer budget is not a process-wide memory cap.</dd></dl></section>
+<section id="compare"><h2>compare · Compare folders or maps</h2>
+<pre><code>hash-folderoo compare --source ./before --target ./after
+hash-folderoo compare --source ./before.json --target ./after.json</code></pre><p>Does not modify the compared inputs. Use consistent hash settings. When supplying a saved map, prefer JSON to retain its scan metadata.</p><dl class="flags"><dt><code>--source PATH (alias --left)</code></dt><dd>Source directory or saved map.</dd>
+<dt><code>--target PATH (alias --right)</code></dt><dd>Target directory or saved map.</dd>
+<dt><code>-o, --output FILE / --format json|csv</code></dt><dd>Choose a fresh output file and format. Default: JSON to stdout.</dd>
+<dt><code>-a, --algorithm NAME (alias --alg)</code></dt><dd>Hash live directories with this algorithm; does not rehash saved entries.</dd></dl></section>
+<section id="copydiff"><h2>copydiff · Preview or apply a copy plan</h2>
+<pre><code>hash-folderoo copydiff --source ./before --target ./after --dry-run
+hash-folderoo copydiff --source ./before --target ./after --save-plan ./copy-plan.json
+hash-folderoo copydiff --plan ./copy-plan.json --execute --conflict skip</code></pre><p><code>--execute</code> changes the destination; omit it to preview. Preview with <code>--save-plan</code> or <code>--git-diff-output</code> still writes those files. Plans bind to source and target roots. Use trusted plans, a restorable target and a disposable first run.</p><dl class="flags"><dt><code>--source PATH (alias --src) / --target PATH (alias --dst)</code></dt><dd>Use directories or rooted JSON inventories to make a plan.</dd>
+<dt><code>--plan FILE / --save-plan FILE</code></dt><dd>Read an existing plan or write a new one without replacing an existing plan. Do not mix --plan with source, target or save-plan.</dd>
+<dt><code>--dry-run / --execute</code></dt><dd>Preview or apply, not both. Preview is the default.</dd>
+<dt><code>--resume</code></dt><dd>Requires --plan and --execute; writes progress back to that plan file.</dd>
+<dt><code>-a, --algorithm NAME (alias --alg)</code></dt><dd>Choose the algorithm for directories when generating a plan.</dd>
+<dt><code>--conflict skip|rename|overwrite</code></dt><dd>Default skip protects existing destinations. Overwrite explicitly allows replacing conflicting files.</dd>
+<dt><code>--preserve-times</code></dt><dd>Preserve modification timestamps on copied files.</dd>
+<dt><code>--git-diff, --git-diff-body, --git-diff-context, --git-diff-output</code></dt><dd>See <a href="#diff-output">shared diff flags</a>.</dd></dl></section>
+<section id="removempty"><h2>removempty · Remove empty directories</h2>
+<pre><code>hash-folderoo removempty --path ./example --dry-run --min-empty-depth 2</code></pre><p>Removing <code>--dry-run</code> allows deletion. Use a disposable copy if you are evaluating its behavior.</p><dl class="flags"><dt><code>-p, --path DIR</code></dt><dd>Root to inspect.</dd>
+<dt><code>--dry-run</code></dt><dd>List would-be removals instead of deleting directories.</dd>
+<dt><code>--min-empty-depth N</code></dt><dd>Minimum depth relative to the root.</dd>
+<dt><code>--exclude GLOB[,GLOB]</code></dt><dd>Exclude directories using glob patterns.</dd>
+<dt><code>--git-diff, --git-diff-body, --git-diff-context, --git-diff-output</code></dt><dd>See <a href="#diff-output">shared diff flags</a>.</dd></dl></section>
+<section id="renamer"><h2>renamer · Rename files</h2>
+<pre><code>hash-folderoo renamer --path ./example --regex --pattern '^draft-' --replace 'final-' --dry-run
+hash-folderoo renamer --path ./example --map ./renames.json --preview</code></pre><p>Removing <code>--dry-run</code> allows renames. Inspect paths and conflicts first, even with a mapping file.</p><dl class="flags"><dt><code>-p, --path DIR</code></dt><dd>Root containing files to rename.</dd>
+<dt><code>--pattern VALUE / --regex / --replace VALUE</code></dt><dd>Supply a naming pattern, or enable regex matching and provide a replacement.</dd>
+<dt><code>--map FILE</code></dt><dd>Use a CSV or JSON mapping of old and new names instead of a pattern.</dd>
+<dt><code>--dry-run (alias --preview)</code></dt><dd>Preview without renaming.</dd>
+<dt><code>--git-diff, --git-diff-body, --git-diff-context, --git-diff-output</code></dt><dd>See <a href="#diff-output">shared diff flags</a>.</dd></dl></section>
+<section id="benchmark"><h2>benchmark · Measure local hashing</h2>
+<pre><code>hash-folderoo benchmark --algorithm blake3 --size 1048576</code></pre><p>Measures hashing locally. Results are not security ratings or end-to-end file-copy timings.</p><dl class="flags"><dt><code>--algorithm NAME</code></dt><dd>Default BLAKE3.</dd>
+<dt><code>--size BYTES</code></dt><dd>Input size in bytes; default 64 MiB.</dd></dl></section>
+<section id="report"><h2>report · Read a saved JSON inventory</h2>
+<pre><code>hash-folderoo report --input ./before.json --include entries --top-n 10
+hash-folderoo report --input ./before.json --format html --include entries --top-n 10</code></pre><p>JSON, YAML and CSV print to stdout. HTML creates a new sibling <code>.html</code> and refuses an existing destination, including when input and output are the same file. Review filenames and metadata before sharing; filtered output is not necessarily anonymized.</p><dl class="flags"><dt><code>--input FILE (alias --from-map)</code></dt><dd>Read a JSON inventory.</dd>
+<dt><code>--format json|yaml|yml|csv|html</code></dt><dd>Default JSON. HTML includes the full report unless explicitly filtered.</dd>
+<dt><code>--include KEY[,KEY]</code></dt><dd>Filter top-level keys; version, total_files and algorithm are retained when present. Non-HTML defaults request stats, duplicates and largest; these fields are not generated just by naming them.</dd>
+<dt><code>--top-n N</code></dt><dd>Limit the entries array to its first N entries, not the N largest files. Zero is unlimited. Default 5 outside HTML, unlimited for HTML.</dd></dl></section>
+<section id="diff-output"><h2>Shared diff and output behavior</h2>
+<dl class="flags"><dt><code>--git-diff</code></dt><dd>Request a Git-style difference summary.</dd>
+<dt><code>--git-diff-body</code></dt><dd>Request content hunks where available; do not share these if the contents are private.</dd>
+<dt><code>--git-diff-context N</code></dt><dd>Context lines around hunks; defaults to 3.</dd>
+<dt><code>--git-diff-output FILE</code></dt><dd>Write diff output to a file, even during preview. Choose a fresh file; omit for a no-file preview.</dd></dl><p>These flags belong to <code>copydiff</code>, <code>removempty</code> and <code>renamer</code>. A preview of source-file operations is not necessarily a no-write invocation: check output flags, config and any shell redirection.</p></section>
+      <footer><a href="https://github.com/supermarsx/hash-folderoo">Source on GitHub</a> · <a href="https://github.com/supermarsx/hash-folderoo/issues">Report an issue</a> · <a href="https://github.com/supermarsx/hash-folderoo/blob/main/license.md">License</a></footer>
+    </main>
+  </div>
+</body>
+</html>

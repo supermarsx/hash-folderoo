@@ -1,8 +1,28 @@
 <!doctype html>
-<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Development · Hash Folderoo</title><link rel="stylesheet" href="style.css"><script defer src="site.js"></script></head>
-<body><a class="skip" href="#content">Skip to content</a><header><a href="index.html">Hash Folderoo</a> · Handbook</header>
-<div class="layout"><aside><label for="search">Search the handbook</label><input id="search" type="search" autocomplete="off"><ul id="results" aria-label="Search results" aria-live="polite"></ul><nav aria-label="Handbook pages"><a href="index.html">Start here</a><a href="use-cases.html">Use cases</a><a href="commands.html">Command reference</a><a href="playground.html">Command builder</a><a href="development.html" aria-current=page>Development</a></nav></aside>
-<main id="content"><h1>Development</h1><p>Use stable Rust and Cargo. The package builds a CLI and a Rust library. An optional GUI in the design spec is not a shipped feature.</p><pre><code>cargo build --locked --release
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Development · Hash Folderoo</title>
+  <link rel="stylesheet" href="style.css">
+  <script defer src="site.js"></script>
+</head>
+<body>
+  <a class="skip" href="#content">Skip to content</a>
+  <header><a class="brand" href="index.html">Hash Folderoo</a><a href="https://github.com/supermarsx/hash-folderoo">GitHub</a></header>
+  <div class="layout">
+    <aside><label for="search">Search the handbook</label>
+      <input id="search" type="search" autocomplete="off" placeholder="Commands, flags, topics">
+      <ul id="results" aria-label="Search results" aria-live="polite"></ul>
+      <nav aria-label="Handbook pages"><a href="index.html">Start here</a><a href="installation.html">Installation</a><a href="use-cases.html">Use cases</a><a href="commands.html">Command reference</a><a href="playground.html">Command builder</a><a href="architecture.html">Architecture</a><a href="development.html" aria-current="page">Development</a></nav>
+    </aside>
+    <main id="content">
+      <h1>Development</h1><p>Use stable Rust and Cargo. The package builds a CLI and a Rust library. An optional GUI in the design spec is not a shipped feature.</p><pre><code>cargo build --locked --release
 cargo fmt --all -- --check
 cargo clippy --locked --all-targets -- -D warnings
-cargo test --locked</code></pre><h2>Project map</h2><p>The parser is in <code>src/cli.rs</code>; <code>src/main.rs</code> connects it to walkers, comparison, output, and file operations. Run integration tests in temporary fixture trees. Check the <a href='https://github.com/supermarsx/hash-folderoo/blob/main/spec.md'>design spec</a> and <a href='https://github.com/supermarsx/hash-folderoo/tree/main/scripts'>developer scripts</a> for more detail.</p><h2>Packaging and configuration</h2><p>Development templates for package managers are not live listings. Validate the built archive and checksum on the intended architecture before distributing it. Inspect the checked-in TOML, YAML, and JSON examples with synthetic paths before using a config on important data.</p><footer><a href="https://github.com/supermarsx/hash-folderoo">Source code and issue tracker</a></footer></main></div></body></html>
+cargo test --locked</code></pre><h2>Project map</h2><p>The parser is in <code>src/cli.rs</code>; <code>src/main.rs</code> connects it to walkers, comparison, output, and file operations. Run integration tests in temporary fixture trees. Check the <a href='https://github.com/supermarsx/hash-folderoo/blob/main/spec.md'>design spec</a> and <a href='https://github.com/supermarsx/hash-folderoo/tree/main/scripts'>developer scripts</a> for more detail.</p><h2>Packaging and configuration</h2><p>Development templates for package managers are not live listings. Validate the built archive and checksum on the intended architecture before distributing it. Inspect the checked-in TOML, YAML, and JSON examples with synthetic paths before using a config on important data.</p><h2 id="configuration">Configuration</h2><p>Review the checked-in <a href="https://github.com/supermarsx/hash-folderoo/blob/main/config.toml">TOML</a>, <a href="https://github.com/supermarsx/hash-folderoo/blob/main/config.yaml">YAML</a> and <a href="https://github.com/supermarsx/hash-folderoo/blob/main/config.json">JSON</a> examples. Use explicit scan and output paths, and check for environment overrides before running commands where output location matters.</p><p>See <a href="architecture.html">architecture</a> for the module map and end-to-end flow.</p>
+      <footer><a href="https://github.com/supermarsx/hash-folderoo">Source on GitHub</a> · <a href="https://github.com/supermarsx/hash-folderoo/issues">Report an issue</a> · <a href="https://github.com/supermarsx/hash-folderoo/blob/main/license.md">License</a></footer>
+    </main>
+  </div>
+</body>
+</html>

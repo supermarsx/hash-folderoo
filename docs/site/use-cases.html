@@ -1,5 +1,25 @@
 <!doctype html>
-<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Use cases · Hash Folderoo</title><link rel="stylesheet" href="style.css"><script defer src="site.js"></script></head>
-<body><a class="skip" href="#content">Skip to content</a><header><a href="index.html">Hash Folderoo</a> · Handbook</header>
-<div class="layout"><aside><label for="search">Search the handbook</label><input id="search" type="search" autocomplete="off"><ul id="results" aria-label="Search results" aria-live="polite"></ul><nav aria-label="Handbook pages"><a href="index.html">Start here</a><a href="use-cases.html" aria-current=page>Use cases</a><a href="commands.html">Command reference</a><a href="playground.html">Command builder</a><a href="development.html">Development</a></nav></aside>
-<main id="content"><h1>Use cases</h1><h2>Check a migration or backup</h2><p>Compare a closed snapshot with the restored copy. Read the report before using a write operation.</p><pre><code>hash-folderoo compare --source ./before --target ./restored</code></pre><h2>Capture a baseline</h2><p>Scan the finished output and write the JSON outside the scanned tree with an explicit output path. Avoid checking a folder while files are changing: the scan is not a filesystem snapshot.</p><pre><code>hash-folderoo hashmap --path ./snapshot --output ./inventory.json</code></pre><h2>Review a saved inventory</h2><p>Check statistics, duplicate candidates, and large files before deciding what to keep. Duplicate output is not permission to delete a file.</p><pre><code>hash-folderoo report --input ./inventory.json --include stats,duplicates,largest</code></pre><footer><a href="https://github.com/supermarsx/hash-folderoo">Source code and issue tracker</a></footer></main></div></body></html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Use cases · Hash Folderoo</title>
+  <link rel="stylesheet" href="style.css">
+  <script defer src="site.js"></script>
+</head>
+<body>
+  <a class="skip" href="#content">Skip to content</a>
+  <header><a class="brand" href="index.html">Hash Folderoo</a><a href="https://github.com/supermarsx/hash-folderoo">GitHub</a></header>
+  <div class="layout">
+    <aside><label for="search">Search the handbook</label>
+      <input id="search" type="search" autocomplete="off" placeholder="Commands, flags, topics">
+      <ul id="results" aria-label="Search results" aria-live="polite"></ul>
+      <nav aria-label="Handbook pages"><a href="index.html">Start here</a><a href="installation.html">Installation</a><a href="use-cases.html" aria-current="page">Use cases</a><a href="commands.html">Command reference</a><a href="playground.html">Command builder</a><a href="architecture.html">Architecture</a><a href="development.html">Development</a></nav>
+    </aside>
+    <main id="content">
+      <h1>Use cases</h1><h2>Check a migration or backup</h2><p>Compare a closed snapshot with the restored copy. Read the report before using a write operation.</p><pre><code>hash-folderoo compare --source ./before --target ./restored</code></pre><h2>Capture a baseline</h2><p>Scan the finished output and write the JSON outside the scanned tree with an explicit output path. Avoid checking a folder while files are changing: the scan is not a filesystem snapshot.</p><pre><code>hash-folderoo hashmap --path ./snapshot --output ./inventory.json</code></pre><h2>Review a saved inventory</h2><p>Read the first ten saved entries and the inventory count. This report does not compute duplicate groups or sort by size.</p><pre><code>hash-folderoo report --input ./inventory.json --include entries --top-n 10</code></pre><h2>Preview cleanup</h2><p>Use a disposable copy. The explicit preview flag prevents directory removal.</p><pre><code>hash-folderoo removempty --path ./example --dry-run</code></pre>
+      <footer><a href="https://github.com/supermarsx/hash-folderoo">Source on GitHub</a> · <a href="https://github.com/supermarsx/hash-folderoo/issues">Report an issue</a> · <a href="https://github.com/supermarsx/hash-folderoo/blob/main/license.md">License</a></footer>
+    </main>
+  </div>
+</body>
+</html>

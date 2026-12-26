@@ -1,26 +1,24 @@
 # Hash Folderoo
 
-A Rust command-line toolkit for answering **what changed in this folder?** Create a file inventory, compare two copies, or inspect a saved inventory without sharing your files with a service.
+A Rust CLI for figuring out **what changed in a folder**. Inventory files by content, compare folders or saved maps, and preview copy and cleanup actions before committing to them. Everything runs locally.
 
-[![Build from source](https://img.shields.io/badge/build-from%20source-297F79?style=flat-square)](https://supermarsx.github.io/hash-folderoo/site/development.html)
-[![Documentation](https://img.shields.io/badge/docs-user%20guide-314155?style=flat-square)](https://supermarsx.github.io/hash-folderoo/)
-[![CI](https://github.com/supermarsx/hash-folderoo/actions/workflows/ci.yml/badge.svg)](https://github.com/supermarsx/hash-folderoo/actions/workflows/ci.yml)
+[![Docs](https://img.shields.io/badge/docs-handbook-314155?style=flat-square)](https://supermarsx.github.io/hash-folderoo/site/)
+[![Downloads](https://img.shields.io/badge/downloads-releases-297F79?style=flat-square)](https://github.com/supermarsx/hash-folderoo/releases)
+[![License](https://img.shields.io/badge/license-MIT-314155?style=flat-square)](license.md)
+
+## Install
+
+Choose your OS and architecture on [GitHub Releases](https://github.com/supermarsx/hash-folderoo/releases). The [installation guide](https://supermarsx.github.io/hash-folderoo/site/installation.html) covers portable builds, installers, checksums and Linux package managers. If no release is listed, follow the [source build guide](https://supermarsx.github.io/hash-folderoo/site/development.html).
 
 ## Quick start
 
-Build from source using the [development guide](https://supermarsx.github.io/hash-folderoo/site/development.html). Then save an inventory to an explicit file or compare two folders without changing either one:
-
 ```sh
-hash-folderoo hashmap --path ./example --output ./inventory.json
+hash-folderoo hashmap --path ./before --output ./before.json
 hash-folderoo compare --source ./before --target ./after
+hash-folderoo report --input ./before.json --include entries --top-n 10
+hash-folderoo copydiff --source ./before --target ./after --dry-run
 ```
 
-- **Inventory files** before or after a migration.
-- **Compare two directories** without judging file contents by timestamps alone.
-- **Inspect a saved inventory** for counts, duplicate content, or large files.
+Use a new inventory filename outside the scanned folder. The copy command above only previews; `--execute` changes the destination. Rename and empty-directory cleanup need an explicit `--dry-run` for preview. Keep reports private if they contain sensitive filenames.
 
-Start with read-only comparisons. Copy, rename and empty-directory cleanup can change files. Check the [user guide](https://supermarsx.github.io/hash-folderoo/) for command limits and use a disposable copy to try file-changing operations.
-
-## More
-
-[Use cases](https://supermarsx.github.io/hash-folderoo/site/use-cases.html) · [Command builder](https://supermarsx.github.io/hash-folderoo/site/playground.html) · [Development](https://supermarsx.github.io/hash-folderoo/site/development.html) · [License](license.md)
+[Command reference](https://supermarsx.github.io/hash-folderoo/site/commands.html) · [Use cases](https://supermarsx.github.io/hash-folderoo/site/use-cases.html) · [Command builder](https://supermarsx.github.io/hash-folderoo/site/playground.html) · [Architecture](https://supermarsx.github.io/hash-folderoo/site/architecture.html)

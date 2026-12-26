@@ -1,0 +1,27 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Installation · Hash Folderoo</title>
+  <link rel="stylesheet" href="style.css">
+  <script defer src="site.js"></script>
+</head>
+<body>
+  <a class="skip" href="#content">Skip to content</a>
+  <header><a class="brand" href="index.html">Hash Folderoo</a><a href="https://github.com/supermarsx/hash-folderoo">GitHub</a></header>
+  <div class="layout">
+    <aside><label for="search">Search the handbook</label>
+      <input id="search" type="search" autocomplete="off" placeholder="Commands, flags, topics">
+      <ul id="results" aria-label="Search results" aria-live="polite"></ul>
+      <nav aria-label="Handbook pages"><a href="index.html">Start here</a><a href="installation.html" aria-current="page">Installation</a><a href="use-cases.html">Use cases</a><a href="commands.html">Command reference</a><a href="playground.html">Command builder</a><a href="architecture.html">Architecture</a><a href="development.html">Development</a></nav>
+    </aside>
+    <main id="content">
+      <h1>Installation</h1><p>Use the <a href="https://github.com/supermarsx/hash-folderoo/releases/latest">latest published release</a> when available. Choose the OS and architecture of the system that actually runs the tool. A GitHub Actions artifact is not a public release. If no release is listed, use the <a href="development.html">source build</a>.</p><div class="table-wrap"><table><caption>Native build targets and package formats</caption><thead><tr><th>System</th><th>Architectures</th><th>Formats</th></tr></thead><tbody><tr><th scope="row">Windows</th><td>x64, ARM64</td><td>Portable ZIP, Setup EXE, MSI</td></tr><tr><th scope="row">macOS</th><td>Intel x64, Apple silicon ARM64</td><td>Portable tar.gz, PKG</td></tr><tr><th scope="row">Linux</th><td>x64, ARM64</td><td>Portable tar.gz, DEB, RPM</td></tr></tbody></table></div><h2 id="linux">Local Linux package managers</h2><p>Download and verify the matching asset first. Replace the filename below with the file you actually downloaded. Local installation does not subscribe the system to an update repository.</p><pre><code>sudo apt install ./downloaded-package.deb
+sudo dnf install ./downloaded-package.rpm
+sudo zypper install ./downloaded-package.rpm</code></pre><p>Use APT on compatible Debian/Ubuntu systems, DNF on Fedora-family systems, or Zypper on compatible openSUSE systems. Package format alone does not establish support for every distro or glibc version. Other distributions can use the appropriate portable build if its runtime requirements are met.</p><h2 id="verify">Verify the download</h2><p>Compare the selected file against the release's <code>SHA256SUMS.txt</code> entry before installing. On Linux use <code>sha256sum FILE</code>, on macOS <code>shasum -a 256 FILE</code>, and on Windows PowerShell <code>Get-FileHash FILE -Algorithm SHA256</code>. The native pipeline does not imply a signed or notarized installer. Do not bypass OS warnings on files you cannot verify.</p><p>Run <code>hash-folderoo --version</code> and <code>hash-folderoo --help</code> after installation. Repository recipes do not imply a public Homebrew, Scoop, WinGet or distro registry listing.</p>
+      <footer><a href="https://github.com/supermarsx/hash-folderoo">Source on GitHub</a> · <a href="https://github.com/supermarsx/hash-folderoo/issues">Report an issue</a> · <a href="https://github.com/supermarsx/hash-folderoo/blob/main/license.md">License</a></footer>
+    </main>
+  </div>
+</body>
+</html>

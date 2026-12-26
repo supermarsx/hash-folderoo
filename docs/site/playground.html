@@ -1,5 +1,25 @@
 <!doctype html>
-<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Command builder · Hash Folderoo</title><link rel="stylesheet" href="style.css"><script defer src="site.js"></script></head>
-<body><a class="skip" href="#content">Skip to content</a><header><a href="index.html">Hash Folderoo</a> · Handbook</header>
-<div class="layout"><aside><label for="search">Search the handbook</label><input id="search" type="search" autocomplete="off"><ul id="results" aria-label="Search results" aria-live="polite"></ul><nav aria-label="Handbook pages"><a href="index.html">Start here</a><a href="use-cases.html">Use cases</a><a href="commands.html">Command reference</a><a href="playground.html" aria-current=page>Command builder</a><a href="development.html">Development</a></nav></aside>
-<main id="content"><h1>Build a command</h1><p>This is a simulation. It only displays text and never runs a shell, reads a local path, or uploads data.</p><label for='scenario'>What do you want to do?</label><select id='scenario'><option value='inventory'>Make an inventory</option><option value='compare'>Compare two folders</option><option value='report'>Review a saved inventory</option></select><pre><code id='command'>hash-folderoo hashmap --path ./sample</code></pre><p id='explanation' aria-live='polite'>Illustration: print a file inventory.</p><button id='copy' type='button'>Copy command</button><p id='status' role='status'></p><footer><a href="https://github.com/supermarsx/hash-folderoo">Source code and issue tracker</a></footer></main></div></body></html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Command builder · Hash Folderoo</title>
+  <link rel="stylesheet" href="style.css">
+  <script defer src="site.js"></script>
+</head>
+<body>
+  <a class="skip" href="#content">Skip to content</a>
+  <header><a class="brand" href="index.html">Hash Folderoo</a><a href="https://github.com/supermarsx/hash-folderoo">GitHub</a></header>
+  <div class="layout">
+    <aside><label for="search">Search the handbook</label>
+      <input id="search" type="search" autocomplete="off" placeholder="Commands, flags, topics">
+      <ul id="results" aria-label="Search results" aria-live="polite"></ul>
+      <nav aria-label="Handbook pages"><a href="index.html">Start here</a><a href="installation.html">Installation</a><a href="use-cases.html">Use cases</a><a href="commands.html">Command reference</a><a href="playground.html" aria-current="page">Command builder</a><a href="architecture.html">Architecture</a><a href="development.html">Development</a></nav>
+    </aside>
+    <main id="content">
+      <h1>Build a command</h1><p>This is a simulation. It only displays text and never runs a shell, reads a local path, or uploads data.</p><label for='scenario'>What do you want to do?</label><select id='scenario'><option value='inventory'>Make an inventory</option><option value='compare'>Compare two folders</option><option value='report'>Review a saved inventory</option></select><pre><code id='command'>hash-folderoo hashmap --path ./sample</code></pre><p id='explanation' aria-live='polite'>Illustration: print a file inventory.</p><button id='copy' type='button'>Copy command</button><p id='status' role='status'></p>
+      <footer><a href="https://github.com/supermarsx/hash-folderoo">Source on GitHub</a> · <a href="https://github.com/supermarsx/hash-folderoo/issues">Report an issue</a> · <a href="https://github.com/supermarsx/hash-folderoo/blob/main/license.md">License</a></footer>
+    </main>
+  </div>
+</body>
+</html>

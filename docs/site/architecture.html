@@ -1,0 +1,30 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Architecture · Hash Folderoo</title>
+  <link rel="stylesheet" href="style.css">
+  <script defer src="site.js"></script>
+</head>
+<body>
+  <a class="skip" href="#content">Skip to content</a>
+  <header><a class="brand" href="index.html">Hash Folderoo</a><a href="https://github.com/supermarsx/hash-folderoo">GitHub</a></header>
+  <div class="layout">
+    <aside><label for="search">Search the handbook</label>
+      <input id="search" type="search" autocomplete="off" placeholder="Commands, flags, topics">
+      <ul id="results" aria-label="Search results" aria-live="polite"></ul>
+      <nav aria-label="Handbook pages"><a href="index.html">Start here</a><a href="installation.html">Installation</a><a href="use-cases.html">Use cases</a><a href="commands.html">Command reference</a><a href="playground.html">Command builder</a><a href="architecture.html" aria-current="page">Architecture</a><a href="development.html">Development</a></nav>
+    </aside>
+    <main id="content">
+      <h1>Architecture</h1><p>The app runs locally. The CLI and reusable Rust library are built from the same package; the design spec is not a guarantee of implemented features.</p><pre><code>CLI arguments / config
+  → select a command and resolve paths
+  → walk inputs → bounded hashing buffers → sorted inventory
+  → compare content fingerprints → review differences
+  → optionally validate and apply a rooted copy plan
+  → write a requested artifact or print the result</code></pre><h2 id="flow">From input to output</h2><ol><li><a href="https://github.com/supermarsx/hash-folderoo/blob/main/src/cli.rs">Parser</a> and <a href="https://github.com/supermarsx/hash-folderoo/blob/main/src/main.rs">entry point</a>: resolve the command, options and applicable runtime configuration.</li><li><a href="https://github.com/supermarsx/hash-folderoo/blob/main/src/walk.rs">Traversal</a>, <a href="https://github.com/supermarsx/hash-folderoo/blob/main/src/pipeline.rs">hashing pipeline</a> and <a href="https://github.com/supermarsx/hash-folderoo/blob/main/src/memory.rs">buffer pool</a>: enumerate files, apply filters and reuse bounded buffers. <a href="https://github.com/supermarsx/hash-folderoo/blob/main/src/algorithms">Algorithms</a> provide the content fingerprints. Match algorithm parameters when comparing saved and live inputs.</li><li><a href="https://github.com/supermarsx/hash-folderoo/blob/main/src/compare.rs">Comparison</a>: compare paths and hashes; two independent directory roots share a relative namespace. <a href="https://github.com/supermarsx/hash-folderoo/blob/main/src/copy.rs">Copy planning and execution</a> separate inspection from a deliberate write and check the recorded roots.</li><li><a href="https://github.com/supermarsx/hash-folderoo/blob/main/src/renamer.rs">Rename</a> and <a href="https://github.com/supermarsx/hash-folderoo/blob/main/src/removempty.rs">empty-directory removal</a> are separate commands with their own preview flags.</li><li><a href="https://github.com/supermarsx/hash-folderoo/blob/main/src/io.rs">Inventory I/O</a> writes JSON or CSV. <a href="https://github.com/supermarsx/hash-folderoo/blob/main/src/report.rs">Reporting</a> reads saved JSON; HTML uses a no-overwrite sidecar.</li></ol><h2 id="verification">What the checks cover</h2><p><a href="https://github.com/supermarsx/hash-folderoo/tree/main/tests">CLI integration fixtures</a> exercise temporary trees. <a href="https://github.com/supermarsx/hash-folderoo/actions/workflows/ci.yml">CI</a> checks formatting, lint, tests and OS smoke cases. The <a href="https://github.com/supermarsx/hash-folderoo/actions/workflows/release.yml">native workflow</a> builds per architecture; the <a href="https://github.com/supermarsx/hash-folderoo/tree/main/packaging/native">packaging code</a> verifies artifact inventory and checksums before publishing. See <a href="installation.html">installation choices</a>.</p><h2 id="limits">Boundaries</h2><p>Saved maps are not snapshots of live files, and reports are not backups. Use stable inputs and keep a recoverable copy before modifying important folders. No graphical app is implied by the design spec.</p>
+      <footer><a href="https://github.com/supermarsx/hash-folderoo">Source on GitHub</a> · <a href="https://github.com/supermarsx/hash-folderoo/issues">Report an issue</a> · <a href="https://github.com/supermarsx/hash-folderoo/blob/main/license.md">License</a></footer>
+    </main>
+  </div>
+</body>
+</html>
