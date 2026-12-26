@@ -101,21 +101,5 @@ search.addEventListener("input", () => {
     results.append(li);
   }
 });
-const scenario = document.querySelector("#scenario");
-if (scenario) {
-  const commands = {
-    inventory: ["hash-folderoo hashmap --path ./sample --output ./inventory.json", "Illustration: the command would write an inventory of paths and content fingerprints to the example output file. This page does not write it."],
-    compare: ["hash-folderoo compare --source ./before --target ./after", "Illustration: the command would report differences between the two sample folders without changing them."],
-    report: ["hash-folderoo report --input ./inventory.json --include entries --top-n 10", "Illustration: the command would show the first ten entries of an existing inventory. It does not open a file from this page."]
-  };
-  const output = document.querySelector("#command"), explanation = document.querySelector("#explanation");
-  const render = () => { const [command, info] = commands[scenario.value]; output.textContent = command; explanation.textContent = info; };
-  scenario.addEventListener("change", render);
-  document.querySelector("#copy").addEventListener("click", async () => {
-    const status = document.querySelector("#status");
-    try { await navigator.clipboard.writeText(output.textContent); status.textContent = "Command copied."; }
-    catch { status.textContent = "Clipboard unavailable. Select and copy the command above."; }
-  });
-  render();
-}
+
 })();

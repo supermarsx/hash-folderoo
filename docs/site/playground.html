@@ -6,6 +6,7 @@
   <title>Command builder · Hash Folderoo</title>
   <link rel="stylesheet" href="style.css">
   <script defer src="site.js"></script>
+  <script defer src="command-builder.js"></script>
 </head>
 <body>
   <a class="skip" href="#content">Skip to content</a>
@@ -17,7 +18,19 @@
       <nav aria-label="Handbook pages"><a href="index.html">Start here</a><a href="installation.html">Installation</a><a href="use-cases.html">Use cases</a><a href="commands.html">Command reference</a><a href="playground.html" aria-current="page">Command builder</a><a href="architecture.html">Architecture</a><a href="development.html">Development</a></nav>
     </aside>
     <main id="content">
-      <h1>Build a command</h1><p>This is a simulation. It only displays text and never runs a shell, reads a local path, or uploads data.</p><label for='scenario'>What do you want to do?</label><select id='scenario'><option value='inventory'>Make an inventory</option><option value='compare'>Compare two folders</option><option value='report'>Review a saved inventory</option></select><pre><code id='command'>hash-folderoo hashmap --path ./sample</code></pre><p id='explanation' aria-live='polite'>Illustration: print a file inventory.</p><button id='copy' type='button'>Copy command</button><p id='status' role='status'></p>
+      <h1>Build a command</h1>
+<p>Choose a task, adjust the options, then copy the command into your terminal if it looks right. This page never runs a shell, reads a local path, or uploads data.</p>
+<div class="builder-grid"><div><label for="scenario">What do you want to do?</label><select id="scenario"><optgroup label="Inventory"><option value="inventory">Create a JSON inventory</option><option value="csv-inventory">Create a CSV inventory</option><option value="inventory-preview">Hash without saving an inventory</option><option value="limited-scan">Scan with exclusions and depth limits</option></optgroup>
+<optgroup label="Compare"><option value="compare-folders">Compare two folders</option><option value="compare-maps">Compare two saved inventories</option><option value="compare-mixed">Compare a saved inventory to a folder</option></optgroup>
+<optgroup label="Copy and cleanup previews"><option value="copy-preview">Preview a copy</option><option value="copy-diff">Preview a copy with Git-style diffs</option><option value="save-plan">Create a reviewable copy plan</option><option value="inspect-plan">Inspect a saved copy plan</option><option value="empty">Preview empty-directory cleanup</option><option value="rename-regex">Preview a regex rename</option><option value="rename-map">Preview a rename from a mapping file</option></optgroup>
+<optgroup label="Reports"><option value="report-top">Show the first entries from an inventory</option><option value="report-yaml">Print a YAML report</option><option value="report-csv">Print a CSV report</option><option value="report-html">Create a filtered HTML report</option></optgroup>
+<optgroup label="Performance and help"><option value="benchmark">Benchmark a hashing algorithm</option><option value="list">List algorithms available on this machine</option><option value="version">Show the installed version</option><option value="help">Show a command’s help</option></optgroup></select></div>
+<div><label for="shell">Shell</label><select id="shell"><option value="posix">Bash / Zsh</option><option value="powershell">PowerShell</option></select></div></div>
+<noscript><p>JavaScript is required for the builder. See the <a href="commands.html">command reference</a> for written examples.</p></noscript>
+<fieldset id="builder-options"><legend>Options</legend><div class="builder-grid" id="builder-fields"></div></fieldset>
+<pre><code id="command">hash-folderoo hashmap --path ./sample --output ./inventory.json --format json</code></pre>
+<p id="explanation" aria-live="polite"></p>
+<p><button id="copy" type="button" disabled>Copy command</button> <a id="builder-reference" href="commands.html#hashmap">Command reference</a></p><p id="status" role="status"></p>
       <footer><a href="https://github.com/supermarsx/hash-folderoo">Source on GitHub</a> · <a href="https://github.com/supermarsx/hash-folderoo/issues">Report an issue</a> · <a href="https://github.com/supermarsx/hash-folderoo/blob/main/license.md">License</a></footer>
     </main>
   </div>
