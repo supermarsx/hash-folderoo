@@ -14,10 +14,18 @@
 - **Preview copy, rename and cleanup.** Review what would happen before changing files. Preview and apply are separate steps.
 - **Read and share reports selectively.** Filter a saved JSON inventory or generate an HTML sidecar. A filtered report can still reveal filenames.
 
+## Use cases
+
+- **Check a backup or restore.** Compare the restored folder with the original without copying anything.
+- **Verify a migration.** Save a JSON inventory before the move, then compare it against the destination using the same hash settings.
+- **Stage a selective copy.** Preview missing and changed files, review the plan, then apply only when the destination is backed up.
+- **Tidy a working tree.** Preview empty-directory removal or a batch rename before changing files.
+
+The [use-case guide](https://supermarsx.github.io/hash-folderoo/use-cases.html) has more examples.
+
 ## Download and install
 
 Use the download button above to pick the build for your OS and CPU. The [installation guide](https://supermarsx.github.io/hash-folderoo/installation.html) lists supported packages for each platform.
-
 
 Verify what you download against the release's `SHA256SUMS.txt`. On Linux, install a downloaded DEB with `apt` or an RPM with `dnf` or `zypper`, where compatible. Releases also include a release-pinned Homebrew formula for macOS/Linux and a Scoop manifest for Windows. These are direct-install recipes, not listings in public package repositories. See the [installation guide](https://supermarsx.github.io/hash-folderoo/installation.html) for platform requirements, package-manager commands and checksums.
 
@@ -53,5 +61,7 @@ Current releases use `0.YY.N`: `YY` is the UTC commit year and `N` is the automa
 ## Handbook and source
 
 [Command reference](https://supermarsx.github.io/hash-folderoo/commands.html) · [Common tasks](https://supermarsx.github.io/hash-folderoo/use-cases.html) · [Command builder](https://supermarsx.github.io/hash-folderoo/playground.html) · [Architecture](https://supermarsx.github.io/hash-folderoo/architecture.html) · [Build and test](https://supermarsx.github.io/hash-folderoo/development.html) · [GitHub](https://github.com/supermarsx/hash-folderoo)
+
+## License
 
 Hash Folderoo is [MIT licensed](license.md). Bundled dependencies retain their respective licenses; see [third-party notices](third-party-notices.txt).
